@@ -739,7 +739,7 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
         }
     }
 
-    private fun wrapSignLines(raw: String, maxLineChars: Int = 16, maxTotalChars: Int = 46): List<String> {
+    private fun wrapSignLines(raw: String, maxLineChars: Int = 20, maxTotalChars: Int = 52): List<String> {
         val collapsed = raw.replace("\n", " ").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
         if (collapsed.isEmpty()) return emptyList()
         val capped = if (collapsed.length > maxTotalChars) {
@@ -897,21 +897,23 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
         val liveAmber = Color.parseColor("#FFB82E")
         val darkSlate = Color.parseColor("#F50B1326")
 
-        val borderInset = 18f
+        val outerInset = 10f
+        val insetPx = if (isBuildingSticker) 17f else 12f
+        val totalFrameInset = outerInset + insetPx
         val badgeTabWidth = if (isBuildingSticker) 224f else 168f
         val hPad = if (isBuildingSticker) 64f else 56f
         val vPad = if (isBuildingSticker) 48f else 40f
 
-        val bmpW = Math.ceil((borderInset * 2f + badgeTabWidth + maxTextWidth + hPad * 2f).toDouble()).toInt()
+        val bmpW = Math.ceil((totalFrameInset * 2f + badgeTabWidth + maxTextWidth + 12f + hPad * 2f).toDouble()).toInt()
         val bmpH = Math.max(
-            Math.ceil((totalTextHeight + vPad * 2f + borderInset * 2f).toDouble()).toInt(),
+            Math.ceil((totalTextHeight + vPad * 2f + totalFrameInset * 2f).toDouble()).toInt(),
             if (isBuildingSticker) 280 else 232
         )
 
         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val outerRect = RectF(10f, 10f, bmpW - 10f, bmpH - 10f)
+        val outerRect = RectF(outerInset, outerInset, bmpW - outerInset, bmpH - outerInset)
         val cornerRad = if (isBuildingSticker) 52f else Math.min(76f, outerRect.height() * 0.42f)
 
         // Crisp pure-white die-cut vinyl sticker base
@@ -921,7 +923,6 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
         }
         canvas.drawRoundRect(outerRect, cornerRad, cornerRad, whitePaint)
 
-        val insetPx = if (isBuildingSticker) 17f else 12f
         val innerRect = RectF(
             outerRect.left + insetPx,
             outerRect.top + insetPx,

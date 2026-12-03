@@ -14,6 +14,7 @@ import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/moderation_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/spatial_tracking_policy.dart';
 import '../widgets/login_bottom_sheet.dart';
 import '../widgets/post_brand_mark.dart';
 import 'ar_onboarding_overlay.dart';
@@ -57,7 +58,8 @@ class _ArViewState extends State<ArView>
   String _currentGeohashPrefix = '';
 
   // Two-Phase Onboarding & Wayfinder state
-  bool _hasVpsLock = false;
+  SpatialLockTier _lockTier = SpatialLockTier.acquiring;
+  bool _poorGpsBannerDismissed = false;
   VioFailureReason _vioFailureReason = VioFailureReason.none;
   double? _targetLat;
   double? _targetLng;
@@ -274,15 +276,42 @@ class _ArViewState extends State<ArView>
     try {
       final pose = await arCoreController.getGeospatialPose();
       if (!mounted) return;
-      setState(() => _currentPose = pose);
-      if (pose != null && (pose['accuracy'] as num) < 2.5) {
+      final acc = (pose?['accuracy'] as num?)?.toDouble();
+
+      if (acc != null && acc > 0 && acc <= SpatialTrackingPolicy.precisionCeilingMeters) {
         _vpsScanSeconds = 0;
-        if (!_hasVpsLock) {
-          setState(() {
-            _hasVpsLock = true;
-            _vioFailureReason = VioFailureReason.none;
-          });
+      } else {
+        _vpsScanSeconds++;
+      }
+
+      final nextTier = SpatialTrackingPolicy.evaluateTier(
+        accuracyMeters: acc,
+        scanSeconds: _vpsScanSeconds,
+        isNavigating: _isNavigating,
+      );
+      final canDrop = SpatialTrackingPolicy.canDropPosts(nextTier);
+
+      final reason = pose?['trackingFailureReason'] as String?;
+      final nextReason = canDrop
+          ? VioFailureReason.none
+          : (reason == 'EXCESSIVE_MOTION'
+              ? VioFailureReason.excessiveMotion
+              : reason == 'INSUFFICIENT_FEATURES'
+                  ? VioFailureReason.insufficientFeatures
+                  : VioFailureReason.none);
+
+      setState(() {
+        _currentPose = pose;
+        _lockTier = nextTier;
+        _vioFailureReason = nextReason;
+        if (nextTier != SpatialLockTier.poorGps) {
+          _poorGpsBannerDismissed = false;
         }
+      });
+
+      // Immediate outdoor post rendering (both Precision Facade Lock AND Open-Sky GPS Mode!)
+      // so existing Sky Balloons (e.g. 'parked' on a golf course fairway) appear right away.
+      if (pose != null && SpatialTrackingPolicy.canRenderNearbyPosts(acc)) {
         final lat = (pose['latitude'] as num).toDouble();
         final lng = (pose['longitude'] as num).toDouble();
         _startPostsListener(lat, lng);
@@ -290,25 +319,8 @@ class _ArViewState extends State<ArView>
         if (!_postsRendered) {
           _postsRendered = true;
         }
-        // RULE 4: Call _renderPosts on every VPS lock tick so failed anchors retry
+        // RULE 4: Call _renderPosts on every active tracking tick so failed anchors retry
         _renderPosts();
-      } else {
-        if (_hasVpsLock) {
-          setState(() => _hasVpsLock = false);
-        }
-        final reason = pose?['trackingFailureReason'] as String?;
-        final nextReason = reason == 'EXCESSIVE_MOTION'
-            ? VioFailureReason.excessiveMotion
-            : reason == 'INSUFFICIENT_FEATURES'
-                ? VioFailureReason.insufficientFeatures
-                : VioFailureReason.none;
-        if (nextReason != _vioFailureReason) {
-          setState(() => _vioFailureReason = nextReason);
-        }
-        _vpsScanSeconds++;
-        if (_vpsScanSeconds == 15 && !_isDemoMode) {
-          _showVPSFallbackDialog();
-        }
       }
     } catch (_) {}
   }
@@ -337,44 +349,6 @@ class _ArViewState extends State<ArView>
     }
   }
 
-  void _showVPSFallbackDialog() {
-    if (_isDemoMode) return;
-    _vpsTimer?.cancel();
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Spatial Features Limited', style: TextStyle(color: Colors.white)),
-        content: const Text(
-          'Visual localization is limited in this area. Point at storefronts across the street or browse existing pins on the 2D map.',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _vpsScanSeconds = -9999;
-              _vpsTimer = Timer.periodic(const Duration(seconds: 1), (_) => _updateVPS());
-            },
-            child: const Text('Keep Scanning', style: TextStyle(color: Colors.white38)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.pop(context);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.ownPost,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Return to Map'),
-          ),
-        ],
-      ),
-    );
-  }
-
   // ─── Center Crosshair Raycast Telemetry ─────────────────────────
 
   void _handleCenterHitBuilding(bool isBuilding) {
@@ -394,6 +368,9 @@ class _ArViewState extends State<ArView>
   }
 
   String _buildShutterButtonLabel() {
+    if (_lockTier == SpatialLockTier.openSkyGps) {
+      return 'Drop Sky Balloon';
+    }
     final surface = _centerTarget?['surfaceType'] as String? ?? 'none';
     final dist = (_centerTarget?['distance'] as num?)?.toDouble() ?? 0.0;
     final distText = dist >= 1.0 ? ' · ${dist.toStringAsFixed(0)}m' : '';
@@ -424,11 +401,11 @@ class _ArViewState extends State<ArView>
 
   void _startHold() {
     if (_isDropSheetOpen || _isDialogShowing) return;
-    final hasVPS = _currentPose != null && ((_currentPose!['accuracy'] as num?) ?? 999.0) < 3.0;
-    if (!hasVPS) {
+    final canDrop = SpatialTrackingPolicy.canDropPosts(_lockTier);
+    if (!canDrop) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Pan across nearby storefronts for a moment to lock positioning.'),
+          content: Text('Acquiring outdoor GPS or nearby building lock...'),
           backgroundColor: Colors.black87,
         ),
       );
@@ -494,11 +471,12 @@ class _ArViewState extends State<ArView>
     if (_currentPose == null) return;
 
     final acc = (_currentPose!['accuracy'] as num?)?.toDouble() ?? 999.0;
-    if (acc > 3.0) {
+    final isOpenSkyMode = _lockTier == SpatialLockTier.openSkyGps;
+    if (!SpatialTrackingPolicy.canDropPosts(_lockTier)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Building lock required. Look at facades to localize (${acc.toStringAsFixed(1)}m).',
+            'Acquiring outdoor GPS positioning (${acc < 900 ? "${acc.toStringAsFixed(0)}m" : "scanning"})...',
           ),
           backgroundColor: Colors.black87,
         ),
@@ -525,12 +503,14 @@ class _ArViewState extends State<ArView>
         (_currentPose!['latitude'] as num).toDouble();
     final double lng = (freshTarget?['longitude'] as num?)?.toDouble() ??
         (_currentPose!['longitude'] as num).toDouble();
-    final double targetAltAboveTerrain =
-        ((freshTarget?['altitudeAboveTerrain'] as num?)?.toDouble() ??
-                AppSizes.eyeLevelPinAltitude)
-            .clamp(1.0, 18.0);
-    final String anchorSurface =
+    final double targetAltAboveTerrain = isOpenSkyMode
+        ? AppSizes.eyeLevelPinAltitude
+        : (((freshTarget?['altitudeAboveTerrain'] as num?)?.toDouble() ??
+                    AppSizes.eyeLevelPinAltitude)
+                .clamp(1.0, 18.0));
+    final String rawSurface =
         (freshTarget?['surfaceType'] as String?) ?? 'camera';
+    final String anchorSurface = isOpenSkyMode ? 'terrain' : rawSurface;
     final double hitDistance =
         (freshTarget?['distance'] as num?)?.toDouble() ?? 0.0;
 
@@ -545,6 +525,7 @@ class _ArViewState extends State<ArView>
       pinAltAboveTerrain: targetAltAboveTerrain,
       anchorSurface: anchorSurface,
       hitDistance: hitDistance,
+      isOpenSkyMode: isOpenSkyMode,
     ).whenComplete(() {
       _isDropSheetOpen = false;
     });
@@ -558,6 +539,7 @@ class _ArViewState extends State<ArView>
     required double pinAltAboveTerrain,
     required String anchorSurface,
     required double hitDistance,
+    bool isOpenSkyMode = false,
   }) {
     final contentController = TextEditingController();
     final currentUser = AuthService().currentUser;
@@ -568,16 +550,20 @@ class _ArViewState extends State<ArView>
     bool placeResolutionStarted = false;
     String placeName = 'Locating spot...';
     String placeCategory = anchorSurface.toUpperCase();
-    String selectedPostType = 'pin';
-    bool isPermanent = isSignedIn;
+    // In Open-Sky Mode (golf course fairways, stadium lots, parks, beaches), pre-select
+    // a 15m Sky Balloon + Today (24h) so parked cars & tailgates tower visibly above crowds!
+    String selectedPostType = isOpenSkyMode ? 'balloon' : 'pin';
+    bool isPermanent = isOpenSkyMode ? false : isSignedIn;
 
-    final String lockSummary = anchorSurface == 'building'
-        ? 'Anchored to Building${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
-        : anchorSurface == 'surface'
-            ? 'Anchored to Object${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
-            : anchorSurface == 'terrain'
-                ? 'Anchored to Ground${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
-                : 'Anchored Nearby';
+    final String lockSummary = isOpenSkyMode
+        ? 'Open-Sky GPS · Great for Parking & Tailgates'
+        : anchorSurface == 'building'
+            ? 'Anchored to Building${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
+            : anchorSurface == 'surface'
+                ? 'Anchored to Object${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
+                : anchorSurface == 'terrain'
+                    ? 'Anchored to Ground${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
+                    : 'Anchored Nearby';
 
     return showModalBottomSheet<void>(
       context: context,
@@ -604,7 +590,12 @@ class _ArViewState extends State<ArView>
             }
 
             final List<String> quickMessages = [
-              ..._getQuickMessages(placeCategory),
+              if (isOpenSkyMode) ...[
+                'Parked here',
+                'Tailgate spot',
+                'Meet here',
+              ],
+              ..._getQuickMessages(placeCategory).where((m) => m != 'Meet me here' || !isOpenSkyMode),
               'Custom...',
             ];
 
@@ -636,21 +627,31 @@ class _ArViewState extends State<ArView>
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.14),
+                        color: (isOpenSkyMode ? AppColors.liveAmber : AppColors.accent)
+                            .withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.accent.withValues(alpha: 0.45)),
+                        border: Border.all(
+                          color: (isOpenSkyMode ? AppColors.liveAmber : AppColors.accent)
+                              .withValues(alpha: 0.48),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.my_location_rounded, color: AppColors.accent, size: 14),
+                          Icon(
+                            isOpenSkyMode ? Icons.satellite_alt_rounded : Icons.my_location_rounded,
+                            color: isOpenSkyMode ? AppColors.liveAmber : AppColors.accent,
+                            size: 14,
+                          ),
                           const SizedBox(width: 6),
-                          Text(
-                            lockSummary,
-                            style: const TextStyle(
-                              color: AppColors.accent,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                          Flexible(
+                            child: Text(
+                              lockSummary,
+                              style: TextStyle(
+                                color: isOpenSkyMode ? AppColors.liveAmber : AppColors.accent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
@@ -830,8 +831,12 @@ class _ArViewState extends State<ArView>
                         fontWeight: FontWeight.w700,
                       ),
                       decoration: InputDecoration(
-                        labelText: 'What should people know here?',
-                        hintText: 'e.g. Get the cauliflower tacos, Ask for Tommy...',
+                        labelText: isOpenSkyMode
+                            ? 'Tag your spot or message'
+                            : 'What should people know here?',
+                        hintText: isOpenSkyMode
+                            ? 'e.g. Parked by Row 4, Tailgate tent...'
+                            : 'e.g. Get the cauliflower tacos, Ask for Tommy...',
                         hintStyle: const TextStyle(color: Colors.white30, fontSize: 14),
                         labelStyle: const TextStyle(
                           color: Colors.white70,
@@ -1318,12 +1323,10 @@ class _ArViewState extends State<ArView>
       final node = ArCoreNode(name: postId, shape: sphere);
 
       // RULE 3: Guard legacy negative GPS altitudes
-      double altOffset = post.altitude;
-      if (altOffset < 0) {
-        altOffset = post.postType == 'balloon'
-            ? AppSizes.balloonAltitude
-            : AppSizes.pinAltitude;
-      }
+      final double altOffset = SpatialTrackingPolicy.sanitizeTerrainAltitudeOffset(
+        storedAltitude: post.altitude,
+        postType: post.postType,
+      );
 
       // RULE 2: Always render via resolveAnchorOnTerrainAsync (+ floating 3D label / building sticker!).
       // Catch synchronous platform errors so _renderedPostIds never wedges a post.
@@ -1521,9 +1524,12 @@ class _ArViewState extends State<ArView>
             child: ValueListenableBuilder<int>(
               valueListenable: _overlayTrigger,
               builder: (context, _, _) {
-                final hasVPS = _currentPose != null &&
-                    ((_currentPose!['accuracy'] as num?) ?? 999.0) < 3.0;
-                final hasSurfaceTarget = (_centerTarget?['hasTarget'] == true) && hasVPS;
+                final poseAcc = (_currentPose?['accuracy'] as num?)?.toDouble();
+                final isPrecision = _lockTier == SpatialLockTier.precisionFacade;
+                final isOpenSky = _lockTier == SpatialLockTier.openSkyGps;
+                final canDrop = SpatialTrackingPolicy.canDropPosts(_lockTier);
+                final canRender = SpatialTrackingPolicy.canRenderNearbyPosts(poseAcc);
+                final hasSurfaceTarget = (_centerTarget?['hasTarget'] == true) && isPrecision;
 
                 return GestureDetector(
                   onLongPressStart: (_) => _startHold(),
@@ -1535,8 +1541,11 @@ class _ArViewState extends State<ArView>
                           targetLat: _isNavigating ? _targetLat : null,
                           targetLng: _isNavigating ? _targetLng : null,
                           propertyName: _isNavigating ? _targetName : '',
-                          isTracking: _hasVpsLock,
+                          isTracking: canDrop || canRender,
                           failureReason: _vioFailureReason,
+                          onDismissNavigation: () {
+                            if (mounted) setState(() => _isNavigating = false);
+                          },
                         ),
 
                       if (_isDemoMode)
@@ -1585,7 +1594,7 @@ class _ArViewState extends State<ArView>
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
-                            if (hasVPS) {
+                            if (canDrop) {
                               _dropGhostPin();
                             }
                           },
@@ -1594,19 +1603,22 @@ class _ArViewState extends State<ArView>
                             child: AnimatedBuilder(
                               animation: _reticleGlowAnimation,
                               builder: (context, child) {
-                                final isLocked = hasVPS && (hasSurfaceTarget || _isAuraTargetingBuilding);
+                                final isLocked =
+                                    isPrecision && (hasSurfaceTarget || _isAuraTargetingBuilding);
                                 return PostBrandMark(
-                                  size: isLocked ? 50 : 40,
+                                  size: isLocked ? 50 : (canDrop ? 44 : 40),
                                   fillColor: isLocked
                                       ? AppColors.ownPost
-                                      : (hasVPS
-                                          ? AppColors.ownPost.withValues(alpha: 0.72)
+                                      : (canDrop
+                                          ? AppColors.ownPost.withValues(alpha: 0.80)
                                           : Colors.white24),
-                                  borderColor: hasVPS ? Colors.white : Colors.white54,
-                                  glyphColor: hasVPS ? Colors.white : Colors.white70,
+                                  borderColor: canDrop ? Colors.white : Colors.white54,
+                                  glyphColor: canDrop ? Colors.white : Colors.white70,
                                   glowColor: isLocked
                                       ? AppColors.accent.withValues(alpha: 0.65)
-                                      : null,
+                                      : (isOpenSky
+                                          ? AppColors.liveAmber.withValues(alpha: 0.45)
+                                          : null),
                                 );
                               },
                             ),
@@ -1614,31 +1626,45 @@ class _ArViewState extends State<ArView>
                         ),
                       ),
 
-                      if (!hasVPS && !_isDemoMode && _vpsScanSeconds > 2 && _vpsScanSeconds < 15)
+                      if (_lockTier == SpatialLockTier.poorGps &&
+                          !_poorGpsBannerDismissed &&
+                          !_isDemoMode)
                         Positioned(
-                          bottom: 120,
-                          left: 24,
-                          right: 24,
+                          bottom: 112,
+                          left: 20,
+                          right: 20,
                           child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+                            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
                             decoration: BoxDecoration(
-                              color: Colors.black87,
+                              color: const Color(0xFF0D1220).withValues(alpha: 0.92),
                               borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: AppColors.accent.withValues(alpha: 0.55)),
+                              border: Border.all(
+                                color: AppColors.liveAmber.withValues(alpha: 0.55),
+                              ),
                             ),
-                            child: const Row(
+                            child: Row(
                               children: [
-                                Icon(Icons.camera_alt_outlined, color: AppColors.accent, size: 28),
-                                SizedBox(width: 16),
-                                Expanded(
+                                const Icon(
+                                  Icons.gps_off_rounded,
+                                  color: AppColors.liveAmber,
+                                  size: 22,
+                                ),
+                                const SizedBox(width: 12),
+                                const Expanded(
                                   child: Text(
-                                    'Scanning...\nSlowly pan across nearby building facades to lock positioning.',
+                                    'Weak indoor GPS signal. Step into open sky or browse nearby posts on the 2D Map.',
                                     style: TextStyle(
                                       color: Colors.white,
-                                      fontSize: 14,
+                                      fontSize: 13,
                                       fontWeight: FontWeight.w500,
                                     ),
                                   ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 18),
+                                  onPressed: () => setState(() => _poorGpsBannerDismissed = true),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
                                 ),
                               ],
                             ),
@@ -1646,7 +1672,7 @@ class _ArViewState extends State<ArView>
                         ),
 
                       // ── GHOST SPHERE WHEN HOLDING ──
-                      if (_isHolding && hasVPS)
+                      if (_isHolding && canDrop)
                         Center(
                           child: AnimatedBuilder(
                             animation: _pulseAnimation,
@@ -1689,7 +1715,7 @@ class _ArViewState extends State<ArView>
                           ),
                         ),
 
-                      if (_isAuraTargetingBuilding && hasVPS && !_isHolding)
+                      if (_isAuraTargetingBuilding && isPrecision && !_isHolding)
                         IgnorePointer(
                           child: Container(
                             decoration: BoxDecoration(
@@ -1737,17 +1763,18 @@ class _ArViewState extends State<ArView>
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              if (_currentPose != null &&
-                                  ((_currentPose!['accuracy'] as num?) ?? 999.0) < 900.0)
+                              if (poseAcc != null && poseAcc < 900.0)
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                   decoration: BoxDecoration(
                                     color: const Color(0xFF0B1222).withValues(alpha: 0.86),
                                     borderRadius: BorderRadius.circular(20),
                                     border: Border.all(
-                                      color: hasVPS
+                                      color: isPrecision
                                           ? AppColors.accent.withValues(alpha: 0.85)
-                                          : Colors.redAccent.withValues(alpha: 0.65),
+                                          : isOpenSky
+                                              ? AppColors.liveAmber.withValues(alpha: 0.85)
+                                              : Colors.white30,
                                       width: 1.4,
                                     ),
                                   ),
@@ -1755,15 +1782,29 @@ class _ArViewState extends State<ArView>
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        hasVPS ? Icons.gps_fixed : Icons.gps_not_fixed,
-                                        color: hasVPS ? AppColors.accent : Colors.redAccent,
+                                        isPrecision
+                                            ? Icons.gps_fixed
+                                            : isOpenSky
+                                                ? Icons.satellite_alt_rounded
+                                                : Icons.gps_not_fixed,
+                                        color: isPrecision
+                                            ? AppColors.accent
+                                            : isOpenSky
+                                                ? AppColors.liveAmber
+                                                : Colors.white70,
                                         size: 16,
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
-                                        '${(_currentPose!['accuracy'] as num).toStringAsFixed(1)}m',
+                                        isPrecision
+                                            ? '${poseAcc.toStringAsFixed(1)}m'
+                                            : isOpenSky
+                                                ? 'Open Sky · ±${poseAcc.toStringAsFixed(0)}m'
+                                                : '${poseAcc.toStringAsFixed(0)}m',
                                         style: TextStyle(
-                                          color: hasVPS ? Colors.white : Colors.redAccent,
+                                          color: isPrecision || isOpenSky
+                                              ? Colors.white
+                                              : Colors.white70,
                                           fontSize: 13,
                                           fontWeight: FontWeight.w800,
                                         ),
@@ -1837,7 +1878,7 @@ class _ArViewState extends State<ArView>
                                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                                   decoration: BoxDecoration(
                                     color: const Color(0xFF0D1220).withValues(alpha: 0.92),
-                                    borderRadius: BorderRadius.circular(28),
+                                  borderRadius: BorderRadius.circular(28),
                                     border: Border.all(color: AppColors.accent, width: 1.5),
                                   ),
                                   child: Text(
@@ -1849,13 +1890,15 @@ class _ArViewState extends State<ArView>
                                     ),
                                   ),
                                 )
-                              : hasVPS
+                              : canDrop
                                   ? ElevatedButton.icon(
                                       onPressed: _isDropSheetOpen ? null : _dropGhostPin,
                                       icon: Icon(
-                                        _isAuraTargetingBuilding
-                                            ? Icons.apartment_rounded
-                                            : Icons.add_location_alt_rounded,
+                                        isOpenSky
+                                            ? Icons.flight_takeoff_rounded
+                                            : (_isAuraTargetingBuilding
+                                                ? Icons.apartment_rounded
+                                                : Icons.add_location_alt_rounded),
                                         size: 20,
                                       ),
                                       label: Text(
@@ -1907,7 +1950,7 @@ class _ArViewState extends State<ArView>
                                           ),
                                           SizedBox(width: 10),
                                           Text(
-                                            'Pan across buildings to lock...',
+                                            'Locking outdoor positioning...',
                                             style: TextStyle(
                                               color: Colors.white70,
                                               fontSize: 13,

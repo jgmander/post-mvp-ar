@@ -60,7 +60,13 @@ class Post {
     return expiresAt!.isBefore(DateTime.now());
   }
 
-  bool get isLive24h => !isPermanent && (expiresAt == null || expiresAt!.year < 2028);
+  bool get isLive24h {
+    if (isPermanent) return false;
+    if (expiresAt == null) return true;
+    if (expiresAt!.year >= 2090) return false;
+    final baseline = createdAt ?? DateTime.now().toUtc();
+    return expiresAt!.difference(baseline) <= const Duration(hours: 36);
+  }
 
   static DateTime? _parseTimestamp(dynamic raw) {
     if (raw == null) return null;

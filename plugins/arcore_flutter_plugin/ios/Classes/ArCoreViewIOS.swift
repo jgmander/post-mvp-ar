@@ -946,7 +946,7 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
     }
 
     /// Wraps a caption into 1 or 2 balanced lines for crisp 3x storefront legibility.
-    private func wrapSignLines(_ raw: String, maxLineChars: Int = 16, maxTotalChars: Int = 46) -> [String] {
+    private func wrapSignLines(_ raw: String, maxLineChars: Int = 20, maxTotalChars: Int = 52) -> [String] {
         let collapsed = raw
             .replacingOccurrences(of: "\n", with: " ")
             .split(whereSeparator: { $0.isWhitespace })
@@ -1077,39 +1077,38 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
         isBuildingSticker: Bool = false,
         planeHeight: CGFloat
     ) -> SCNNode {
-        let lines = wrapSignLines(text)
+        let rawLines = wrapSignLines(text)
+        let lines = rawLines.isEmpty ? [text] : rawLines
         let fontSize: CGFloat = isBuildingSticker ? 56 : 50
         let font = UIFont.systemFont(ofSize: fontSize, weight: .heavy)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = isBuildingSticker ? .left : .center
-        paragraph.lineSpacing = 6
-
-        let attributes: [NSAttributedString.Key: Any] = [
+        let lineAttributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: UIColor.white,
-            .paragraphStyle: paragraph
+            .foregroundColor: UIColor.white
         ]
-        let joinedText = lines.joined(separator: "\n")
-        let measured = (joinedText as NSString).boundingRect(
-            with: CGSize(width: 1400, height: 600),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: attributes,
-            context: nil
-        )
-        let textWidth = ceil(measured.width)
-        let textHeight = ceil(measured.height)
+
+        let lineSpacing: CGFloat = 8
+        let singleLineHeight = ceil(font.lineHeight)
+        var maxLineWidth: CGFloat = 0
+        for line in lines {
+            let measuredLine = (line as NSString).size(withAttributes: lineAttributes)
+            maxLineWidth = max(maxLineWidth, ceil(measuredLine.width))
+        }
+        let textWidth = maxLineWidth + 8
+        let textHeight = singleLineHeight * CGFloat(lines.count) + lineSpacing * CGFloat(max(0, lines.count - 1))
 
         let postBlue = UIColor(red: 0.102, green: 0.549, blue: 1.0, alpha: 1.0)     // #1A8CFF
         let liveAmber = UIColor(red: 1.0, green: 0.722, blue: 0.180, alpha: 1.0)    // #FFB82E
         let darkSlate = UIColor(red: 0.043, green: 0.075, blue: 0.149, alpha: 0.96) // #0B1326
 
-        let borderInset: CGFloat = 10
+        let outerInset: CGFloat = 6
+        let innerInset: CGFloat = isBuildingSticker ? 10 : 7
+        let totalFrameInset = outerInset + innerInset
         let badgeTabWidth: CGFloat = isBuildingSticker ? 132 : 96
         let hPad: CGFloat = isBuildingSticker ? 38 : 34
         let vPad: CGFloat = isBuildingSticker ? 30 : 24
 
-        let imgWidth = ceil(borderInset * 2 + badgeTabWidth + textWidth + hPad * 2)
-        let imgHeight = ceil(max(textHeight + vPad * 2 + borderInset * 2, isBuildingSticker ? 168 : 136))
+        let imgWidth = ceil(totalFrameInset * 2 + badgeTabWidth + textWidth + hPad * 2)
+        let imgHeight = ceil(max(textHeight + vPad * 2 + totalFrameInset * 2, isBuildingSticker ? 168 : 136))
         let canvasSize = CGSize(width: imgWidth, height: imgHeight)
 
         let format = UIGraphicsImageRendererFormat()
@@ -1118,7 +1117,7 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
         let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
         let cardImage = renderer.image { ctx in
             let cg = ctx.cgContext
-            let outerRect = CGRect(origin: .zero, size: canvasSize).insetBy(dx: 6, dy: 6)
+            let outerRect = CGRect(origin: .zero, size: canvasSize).insetBy(dx: outerInset, dy: outerInset)
             let cornerRad: CGFloat = isBuildingSticker ? 30 : min(44, outerRect.height * 0.42)
 
             // Crisp pure-white die-cut vinyl sticker base (guarantees contrast against dark facades AND blue sky)
@@ -1127,7 +1126,7 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
             outerPath.fill()
 
             // Inner sign face
-            let innerRect = outerRect.insetBy(dx: isBuildingSticker ? 10 : 7, dy: isBuildingSticker ? 10 : 7)
+            let innerRect = outerRect.insetBy(dx: innerInset, dy: innerInset)
             let innerRad = max(14, cornerRad - (isBuildingSticker ? 8 : 6))
             let innerPath = UIBezierPath(roundedRect: innerRect, cornerRadius: innerRad)
             darkSlate.setFill()
@@ -1177,16 +1176,18 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
             innerPath.lineWidth = 3.0
             innerPath.stroke()
 
-            // Draw crisp 3x 1-or-2-line caption
+            // Draw each line explicitly with draw(at:) so CoreText can never re-wrap or clip trailing words/chars!
             let contentLeft = innerRect.minX + badgeTabWidth + hPad
             let contentWidth = innerRect.maxX - hPad - contentLeft
-            let textRect = CGRect(
-                x: contentLeft,
-                y: innerRect.minY + (innerRect.height - textHeight) / 2,
-                width: contentWidth,
-                height: textHeight
-            )
-            (joinedText as NSString).draw(in: textRect, withAttributes: attributes)
+            let startY = innerRect.minY + (innerRect.height - textHeight) / 2
+            for (idx, line) in lines.enumerated() {
+                let lineSize = (line as NSString).size(withAttributes: lineAttributes)
+                let drawX = isBuildingSticker
+                    ? contentLeft
+                    : contentLeft + max(0, (contentWidth - lineSize.width) / 2)
+                let drawY = startY + CGFloat(idx) * (singleLineHeight + lineSpacing)
+                (line as NSString).draw(at: CGPoint(x: drawX, y: drawY), withAttributes: lineAttributes)
+            }
         }
 
         let planeWidth: CGFloat = planeHeight * (imgWidth / max(imgHeight, 1))

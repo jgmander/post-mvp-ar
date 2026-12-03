@@ -675,12 +675,13 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                                       pageBuilder: (_, _, _) => ArView(
                                         initialTargetLat: p.latitude,
                                         initialTargetLng: p.longitude,
-                                        initialTargetName:
-                                            (p.placeName != null &&
+                                        initialTargetName: p.messageContent.trim().isNotEmpty
+                                            ? p.messageContent.trim()
+                                            : ((p.placeName != null &&
                                                     p.placeName!.isNotEmpty &&
                                                     p.placeName != 'Unknown Location')
                                                 ? p.placeName!
-                                                : p.messageContent,
+                                                : 'Saved Spot'),
                                       ),
                                     ),
                                   );
@@ -854,11 +855,21 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
     final currentUser = AuthService().currentUser;
     final bool isSignedIn = currentUser != null && !currentUser.isAnonymous;
     bool isPermanent = isSignedIn;
+    String selectedPostType = 'pin';
+    final String sheetClientPostId = ApiService.generateClientPostId();
     bool isSaving = false;
     bool isSaved = false;
     Post? createdPost;
     final messageController = TextEditingController();
-    final List<String> ideas = ["Must-order dish:", "Ask for...", "Hidden Gem", "Insider tip:", "Custom..."];
+    final List<String> ideas = [
+      "Parked here",
+      "Tailgate spot",
+      "Must-order dish:",
+      "Ask for...",
+      "Hidden Gem",
+      "Insider tip:",
+      "Custom...",
+    ];
     String? selectedIdea;
 
     HapticFeedback.selectionClick();
@@ -1039,12 +1050,62 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                           if (value != "Custom...") {
                             messageController.text = value;
                           }
+                          if (value == "Parked here" || value == "Tailgate spot") {
+                            selectedPostType = 'balloon';
+                            isPermanent = false;
+                          }
                         });
                       }
                     },
                   ),
 
                   const SizedBox(height: 12),
+                  // Post Type Toggle: Ground Pin vs 15m Sky Balloon
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('📍 Ground Pin')),
+                          selected: selectedPostType == 'pin',
+                          onSelected: isSaved || isSaving
+                              ? null
+                              : (val) {
+                                  if (val) setModalState(() => selectedPostType = 'pin');
+                                },
+                          selectedColor: const Color(0xFF1A8CFF),
+                          backgroundColor: const Color(0xFFF4F6FB),
+                          labelStyle: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: selectedPostType == 'pin'
+                                ? Colors.white
+                                : const Color(0xFF4A5568),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('🎈 Sky Balloon')),
+                          selected: selectedPostType == 'balloon',
+                          onSelected: isSaved || isSaving
+                              ? null
+                              : (val) {
+                                  if (val) setModalState(() => selectedPostType = 'balloon');
+                                },
+                          selectedColor: const Color(0xFF1A8CFF),
+                          backgroundColor: const Color(0xFFF4F6FB),
+                          labelStyle: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: selectedPostType == 'balloon'
+                                ? Colors.white
+                                : const Color(0xFF4A5568),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 10),
                   if (isSignedIn)
                     Row(
                       children: [
@@ -1120,6 +1181,10 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                         setModalState(() => isSaving = true);
                         try {
                           final effectivePermanent = isSignedIn && isPermanent;
+                          // RULE 1: Strictly terrain-relative altitude in meters!
+                          final double postAltitude = selectedPostType == 'balloon'
+                              ? AppSizes.balloonAltitude
+                              : AppSizes.eyeLevelPinAltitude;
                           final newPost = Post(
                             latitude: coord.latitude,
                             longitude: coord.longitude,
@@ -1129,15 +1194,19 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                             reach: 50,
                             visibilityType: '1-to-many',
                             isSafe: true,
-                            altitude: AppSizes.eyeLevelPinAltitude,
+                            altitude: postAltitude,
                             placeName: address,
+                            postType: selectedPostType,
                             isPermanent: effectivePermanent,
-                            anchorSurface: 'map',
+                            anchorSurface: selectedPostType == 'balloon' ? 'terrain' : 'map',
                             expiresAt: effectivePermanent
                                 ? Post.permanentSentinel
                                 : DateTime.now().add(const Duration(hours: 24)),
                           );
-                          createdPost = await _apiService.createPost(newPost);
+                          createdPost = await _apiService.createPost(
+                            newPost,
+                            clientPostId: sheetClientPostId,
+                          );
                           AuthService().hasDroppedFreePost = true;
                           setModalState(() { isSaved = true; isSaving = false; });
 
@@ -1192,7 +1261,9 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                             pageBuilder: (_, _, _) => ArView(
                               initialTargetLat: coord.latitude,
                               initialTargetLng: coord.longitude,
-                              initialTargetName: address,
+                              initialTargetName: createdPost!.messageContent.trim().isNotEmpty
+                                  ? createdPost!.messageContent.trim()
+                                  : address,
                             ),
                           ),
                         );

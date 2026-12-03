@@ -54,6 +54,10 @@ class ArOnboardingOverlay extends StatefulWidget {
   /// The current VIO failure reason — drives Phase 2 coaching toasts.
   final VioFailureReason failureReason;
 
+  /// Optional callback invoked when the user dismisses the target finder pill
+  /// or walks within arrival range of their target post.
+  final VoidCallback? onDismissNavigation;
+
   const ArOnboardingOverlay({
     super.key,
     this.targetLat,
@@ -61,6 +65,7 @@ class ArOnboardingOverlay extends StatefulWidget {
     required this.propertyName,
     required this.isTracking,
     this.failureReason = VioFailureReason.none,
+    this.onDismissNavigation,
   });
 
   @override
@@ -89,6 +94,12 @@ class _ArOnboardingOverlayState extends State<ArOnboardingOverlay>
   late AnimationController _toastController;
   late Animation<double> _toastAnimation;
   VioFailureReason _lastRenderedReason = VioFailureReason.none;
+  bool _targetBannerDismissed = false;
+
+  bool get _hasActiveTarget =>
+      !_targetBannerDismissed &&
+      widget.targetLat != null &&
+      widget.targetLng != null;
 
   @override
   void initState() {
@@ -191,20 +202,49 @@ class _ArOnboardingOverlayState extends State<ArOnboardingOverlay>
         distanceFilter: 2, // update every 2 metres of movement
       ),
     ).listen((Position pos) {
-      if (mounted) setState(() => _userPosition = pos);
+      if (!mounted) return;
+      setState(() => _userPosition = pos);
+      if (widget.isTracking && _hasActiveTarget) {
+        final dist = Geolocator.distanceBetween(
+          pos.latitude,
+          pos.longitude,
+          widget.targetLat!,
+          widget.targetLng!,
+        );
+        if (dist <= 7.0) {
+          _dismissTargetNavigation();
+        }
+      }
     });
+  }
+
+  void _dismissTargetNavigation() {
+    if (_targetBannerDismissed) return;
+    setState(() => _targetBannerDismissed = true);
+    if (widget.isTracking) {
+      _compassSub?.cancel();
+      _locationSub?.cancel();
+    }
+    widget.onDismissNavigation?.call();
   }
 
   @override
   void didUpdateWidget(ArOnboardingOverlay old) {
     super.didUpdateWidget(old);
 
-    // Phase 3: trigger fade-out when parent reports TRACKING
+    if (widget.targetLat != old.targetLat || widget.targetLng != old.targetLng) {
+      _targetBannerDismissed = false;
+    }
+
+    // Phase 3: trigger fade-out of the full-screen calibration overlay when parent reports TRACKING.
+    // Keep compass + GPS streams alive if the user is actively walking back to a target post
+    // (e.g. finding a 'parked' Sky Balloon across a stadium lot or fairway).
     if (widget.isTracking && !old.isTracking) {
       _fadeController.forward().then((_) {
-        // Cancel streams once invisible — don't burn sensors after lock
-        _compassSub?.cancel();
-        _locationSub?.cancel();
+        if (!_hasActiveTarget) {
+          _compassSub?.cancel();
+          _locationSub?.cancel();
+        }
       });
     }
 
@@ -288,119 +328,194 @@ class _ArOnboardingOverlayState extends State<ArOnboardingOverlay>
     final arrowRadians = _computeArrowRotationRadians();
     final noSensor = FlutterCompass.events == null;
 
-    return FadeTransition(
-      // Fades OUT (opacity goes 1→0) as _fadeAnimation goes 0→1
-      opacity: Tween<double>(begin: 1.0, end: 0.0).animate(_fadeAnimation),
-      child: IgnorePointer(
-        // Once fully faded, absorb no touches so the AR view beneath is clear
-        ignoring: widget.isTracking,
-        child: Stack(
-          children: [
-            // ── Phase 1: Compass Indicator ────────────────────────────────
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Pulsing glow ring
-                  AnimatedBuilder(
-                    animation: _pulseAnimation,
-                    builder: (context, child) {
-                      return Container(
-                        width: 160,
-                        height: 160,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.cyanAccent
-                                  .withValues(alpha: 0.15 * _pulseAnimation.value),
-                              blurRadius: 60 * _pulseAnimation.value,
-                              spreadRadius: 20 * _pulseAnimation.value,
+    return Stack(
+      children: [
+        FadeTransition(
+          // Fades OUT (opacity goes 1->0) as _fadeAnimation goes 0->1
+          opacity: Tween<double>(begin: 1.0, end: 0.0).animate(_fadeAnimation),
+          child: IgnorePointer(
+            // Once fully faded, absorb no touches so the AR view beneath is clear
+            ignoring: widget.isTracking,
+            child: Stack(
+              children: [
+                // ── Phase 1: Compass Indicator ────────────────────────────────
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Pulsing glow ring
+                      AnimatedBuilder(
+                        animation: _pulseAnimation,
+                        builder: (context, child) {
+                          return Container(
+                            width: 160,
+                            height: 160,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.cyanAccent
+                                      .withValues(alpha: 0.15 * _pulseAnimation.value),
+                                  blurRadius: 60 * _pulseAnimation.value,
+                                  spreadRadius: 20 * _pulseAnimation.value,
+                                ),
+                              ],
                             ),
-                          ],
+                            child: child,
+                          );
+                        },
+                        child: _buildCompassDial(arrowRadians, noSensor),
+                      ),
+
+                      const SizedBox(height: 20),
+
+                      // Property name label
+                      if (widget.propertyName.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.cyanAccent.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                widget.propertyName,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.3,
+                                ),
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (_userPosition != null) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  _distanceLabel(),
+                                  style: TextStyle(
+                                    color: Colors.cyanAccent.withValues(alpha: 0.8),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                        child: child,
-                      );
-                    },
-                    child: _buildCompassDial(arrowRadians, noSensor),
+
+                      const SizedBox(height: 12),
+
+                      // Scanning status
+                      Text(
+                        'Scanning environment…',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.5),
+                          fontSize: 12,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
                   ),
+                ),
 
-                  const SizedBox(height: 20),
+                // ── Phase 2: VIO Coaching Toast ───────────────────────────────
+                Positioned(
+                  top: 100,
+                  left: 24,
+                  right: 24,
+                  child: FadeTransition(
+                    opacity: _toastAnimation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, -0.5),
+                        end: Offset.zero,
+                      ).animate(_toastAnimation),
+                      child: _buildCoachingToast(_lastRenderedReason),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
 
-                  // Property name label
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.7),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: Colors.cyanAccent.withValues(alpha: 0.4),
+        // ── Persistent Compact Target-Finder Compass Pill (While Walking Back in AR) ──
+        if (widget.isTracking && _hasActiveTarget)
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 64,
+            left: 20,
+            right: 20,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0B1222).withValues(alpha: 0.90),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: const Color(0xFF2997FF).withValues(alpha: 0.85),
+                    width: 1.4,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF1A8CFF).withValues(alpha: 0.35),
+                      blurRadius: 16,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!noSensor && arrowRadians != null)
+                      Transform.rotate(
+                        angle: arrowRadians,
+                        child: const Icon(
+                          Icons.navigation_rounded,
+                          color: Color(0xFF2997FF),
+                          size: 20,
+                        ),
+                      )
+                    else
+                      const Icon(
+                        Icons.explore_rounded,
+                        color: Color(0xFF2997FF),
+                        size: 20,
+                      ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _distanceLabel().isNotEmpty
+                            ? '${widget.propertyName.isNotEmpty ? widget.propertyName : "Saved Spot"} · ${_distanceLabel()}'
+                            : (widget.propertyName.isNotEmpty ? widget.propertyName : 'Saved Spot'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.propertyName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.3,
-                          ),
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (_userPosition != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            _distanceLabel(),
-                            style: TextStyle(
-                              color: Colors.cyanAccent.withValues(alpha: 0.8),
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ],
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: _dismissTargetNavigation,
+                      child: const Padding(
+                        padding: EdgeInsets.all(2),
+                        child: Icon(Icons.close_rounded, color: Colors.white60, size: 17),
+                      ),
                     ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Scanning status
-                  Text(
-                    'Scanning environment…',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.5),
-                      fontSize: 12,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // ── Phase 2: VIO Coaching Toast ───────────────────────────────
-            Positioned(
-              top: 100,
-              left: 24,
-              right: 24,
-              child: FadeTransition(
-                opacity: _toastAnimation,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, -0.5),
-                    end: Offset.zero,
-                  ).animate(_toastAnimation),
-                  child: _buildCoachingToast(_lastRenderedReason),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 
