@@ -599,11 +599,12 @@ class _ArViewState extends State<ArView>
               'Custom...',
             ];
 
+            final sheetMedia = MediaQuery.of(sheetContext);
             return Padding(
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
-                left: 24,
-                right: 24,
+                bottom: sheetMedia.viewInsets.bottom,
+                left: 20 + sheetMedia.padding.left,
+                right: 20 + sheetMedia.padding.right,
                 top: 20,
               ),
               child: SingleChildScrollView(
@@ -729,10 +730,13 @@ class _ArViewState extends State<ArView>
                         Expanded(
                           child: ChoiceChip(
                             label: Center(
-                              child: Text(
-                                anchorSurface == 'building'
-                                    ? '🏷️ Building Sticker'
-                                    : '📍 Ground Pin',
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  anchorSurface == 'building'
+                                      ? '🏷️ Building Sticker'
+                                      : '📍 Ground Pin',
+                                ),
                               ),
                             ),
                             selected: selectedPostType == 'pin',
@@ -747,10 +751,15 @@ class _ArViewState extends State<ArView>
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: ChoiceChip(
-                            label: const Center(child: Text('🎈 Sky Balloon')),
+                            label: const Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text('🎈 Sky Balloon'),
+                              ),
+                            ),
                             selected: selectedPostType == 'balloon',
                             onSelected: (val) {
                               if (val) setModalState(() => selectedPostType = 'balloon');
@@ -773,7 +782,12 @@ class _ArViewState extends State<ArView>
                         children: [
                           Expanded(
                             child: ChoiceChip(
-                              label: const Center(child: Text('📌 Forever')),
+                              label: const Center(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('📌 Forever'),
+                                ),
+                              ),
                               selected: isPermanent,
                               onSelected: (val) {
                                 if (val) setModalState(() => isPermanent = true);
@@ -786,10 +800,15 @@ class _ArViewState extends State<ArView>
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: ChoiceChip(
-                              label: const Center(child: Text('⚡ Today')),
+                              label: const Center(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('⚡ Today'),
+                                ),
+                              ),
                               selected: !isPermanent,
                               onSelected: (val) {
                                 if (val) setModalState(() => isPermanent = false);
@@ -928,15 +947,17 @@ class _ArViewState extends State<ArView>
                                     // blip never tells the user their saved post failed; _renderPosts()
                                     // retries automatically on the next 1Hz VPS tick if needed.
                                     try {
-                                      await arCoreController.resolveAnchorOnTerrainAsync(
-                                        node,
-                                        lat,
-                                        lng,
-                                        postAlt,
-                                        label: created.messageContent,
-                                        isLive24h: created.isLive24h,
-                                        anchorSurface: created.anchorSurface ?? anchorSurface,
-                                      );
+                                      await arCoreController
+                                          .resolveAnchorOnTerrainAsync(
+                                            node,
+                                            lat,
+                                            lng,
+                                            postAlt,
+                                            label: created.messageContent,
+                                            isLive24h: created.isLive24h,
+                                            anchorSurface: created.anchorSurface ?? anchorSurface,
+                                          )
+                                          .timeout(const Duration(seconds: 3));
                                     } catch (_) {
                                       _renderedPostIds.remove(nodeName);
                                     }

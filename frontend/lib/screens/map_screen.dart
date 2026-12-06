@@ -17,6 +17,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/moderation_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/login_bottom_sheet.dart';
+import '../widgets/post_brand_mark.dart';
 
 // ─── Brand Design Tokens ────────────────────────────────────────────────────
 class _PostColors {
@@ -879,9 +880,10 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
       backgroundColor: Colors.transparent,
       builder: (context) {
         return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setModalState) {
-            const String mapsApiKey = String.fromEnvironment('MAPS_API_KEY', defaultValue: '');
-            final streetViewUrl = 'https://maps.googleapis.com/maps/api/streetview?size=600x400&location=${coord.latitude},${coord.longitude}&fov=90&pitch=0&key=$mapsApiKey';
+          builder: (BuildContext sheetContext, StateSetter setModalState) {
+            final mediaQuery = MediaQuery.of(sheetContext);
+            final safeLeft = mediaQuery.padding.left;
+            final safeRight = mediaQuery.padding.right;
 
             return Container(
               decoration: const BoxDecoration(
@@ -889,7 +891,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                 borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
               ),
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+                bottom: mediaQuery.viewInsets.bottom + 24,
               ),
               child: SingleChildScrollView(
                 child: Column(
@@ -899,7 +901,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                   // Drag handle
                   Center(
                     child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 14),
+                      margin: const EdgeInsets.only(top: 12, bottom: 14),
                       width: 40, height: 4,
                       decoration: BoxDecoration(
                         color: const Color(0xFFDDE3EE),
@@ -907,82 +909,21 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                       ),
                     ),
                   ),
-                  // Hero Image Area
-                  SizedBox(
-                    height: 220,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Builder(
-                          builder: (context) {
-                            return Image.network(
-                              streetViewUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) {
-                                return Container(
-                                  color: const Color(0xFF1E2D5E), // Premium dark navy fallback
-                                  child: GridPaper(
-                                    color: Colors.white.withOpacity(0.1),
-                                    divisions: 1,
-                                    subdivisions: 1,
-                                    interval: 28,
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        // Top scrim
-                        Positioned(
-                          top: 0, left: 0, right: 0,
-                          child: Container(
-                            height: 80,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.black.withValues(alpha: 0.75), Colors.transparent],
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Bottom scrim
-                        Positioned(
-                          bottom: 0, left: 0, right: 0,
-                          child: Container(
-                            height: 60,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.bottomCenter,
-                                end: Alignment.topCenter,
-                                colors: [Colors.black.withValues(alpha: 0.75), Colors.transparent],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  // Content with Padding
+                  // Content with Safe-Area Horizontal Padding (prevents iPhone Duo Dynamic Island overlap)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    padding: EdgeInsets.only(
+                      left: 24 + safeLeft,
+                      right: 24 + safeRight,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Header row
-                        Row(
+                        // Header row with signature Post Folded-Note 'P' mark
+                        const Row(
                           children: [
-                            Container(
-                              width: 40, height: 40,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF4F8EF7).withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.add_location_alt_rounded, color: Color(0xFF4F8EF7), size: 20),
-                            ),
-                            const SizedBox(width: 14),
-                            const Column(
+                            PostBrandMark(size: 38),
+                            SizedBox(width: 12),
+                            Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text('Drop a Post',
@@ -993,7 +934,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                             ),
                           ],
                         ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                   // Address chip
                   if (address.isNotEmpty && address != 'Unknown Location')
                     Container(
@@ -1065,7 +1006,12 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                     children: [
                       Expanded(
                         child: ChoiceChip(
-                          label: const Center(child: Text('📍 Ground Pin')),
+                          label: const Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('📍 Ground Pin'),
+                            ),
+                          ),
                           selected: selectedPostType == 'pin',
                           onSelected: isSaved || isSaving
                               ? null
@@ -1085,7 +1031,12 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                       const SizedBox(width: 10),
                       Expanded(
                         child: ChoiceChip(
-                          label: const Center(child: Text('🎈 Sky Balloon')),
+                          label: const Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('🎈 Sky Balloon'),
+                            ),
+                          ),
                           selected: selectedPostType == 'balloon',
                           onSelected: isSaved || isSaving
                               ? null
@@ -1222,6 +1173,17 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                           });
                         } catch (e) {
                           setModalState(() => isSaving = false);
+                          final friendlyMsg = e is PostApiException
+                              ? e.message
+                              : 'Could not drop post right now. Please try again.';
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text(friendlyMsg),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
                         }
                       },
                       child: AnimatedContainer(

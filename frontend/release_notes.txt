@@ -1,11 +1,11 @@
 Post Spatial v1.1.1 - What's New & What to Test
 
 What's New:
-- Open-Sky Tailgate & Parking Mode: Drop and view 15m Sky Balloons and Ground Pins in wide-open spaces without nearby building facades (golf courses, stadium tailgate lots, parks, beaches, and open parking lots), with smart Parking & Tailgate quick presets.
-- AR Return-to-Spot Compass Pill: Tapping "View Post in AR" on the map now keeps a live directional arrow + meter countdown at the top of AR until you arrive back at your car or spot.
-- Full-Width Sticker & Balloon Labels (iOS Fix): Fixed text clipping on 3D Building Stickers, Sky Balloons, and base tether signs so multi-word and single-word captions display in full, plus added Sky Balloon support to the 2D Map drop sheet.
+- Fringe Wi-Fi & 5G Post Reliability: Wired native iOS URLSession Wi-Fi Assist failover on UIScene and bounded Firebase auth token refreshes (5s max) so dropping posts near shopping-center Wi-Fi never locks up the post spinner.
+- Streamlined 2D Map Drop Sheet & Compact-Screen Polish: Replaced the stalled 220px Street View header box on the 2D Map sheet with an instant Post header (keeping the Drop Post button visible on compact/foldable screens) and added safe-area chip scaling for iPhone Duo and Pixel devices.
+- Open-Sky Tailgate Mode, AR Return Compass & Full-Text Stickers: Full support for open spaces without facades, top directional arrow + meter countdown back to saved spots, and unclipped multi-word 3D sticker labels.
 
 What to Test:
-1. Check existing Building Stickers and Sky Balloons to verify full-length captions render cleanly without trailing words clipping.
-2. Open AR in an open field, park, or parking lot (away from storefronts): verify the "Open Sky" GPS pill activates after ~4s with no fallback popup, and drop a "Parked here" Sky Balloon.
-3. Tap a saved post on the 3D Map -> "View Post in AR" and follow the live top compass + meter countdown back to the spot.
+1. Drop a Building Sticker or Sky Balloon outdoors on cellular / edge Wi-Fi and verify instant post saving without spinner hangs.
+2. Tap anywhere on the 2D Map to verify the compact Drop a Post sheet opens cleanly with no blank preview header and the Drop Post button visible right away.
+3. Test on both iPhone (including compact/foldable layouts) and Pixel to verify chip labels, stickers, and Sky Balloons render cleanly.

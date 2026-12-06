@@ -145,6 +145,32 @@ class ApiService {
     }
   }
 
+  /// Fetches the user's Firebase ID token with a strict 5-second ceiling so a stale
+  /// shopping-plaza Wi-Fi connection never hangs the Post submit spinner indefinitely.
+  Future<String> _getBoundedIdToken(User user) async {
+    try {
+      final token = await user.getIdToken(false).timeout(const Duration(seconds: 5));
+      if (token == null || token.isEmpty) {
+        throw const PostApiException(
+          'Could not refresh session on weak signal. Tap Post again in a moment.',
+          isNetworkError: true,
+        );
+      }
+      return token;
+    } on TimeoutException {
+      throw const PostApiException(
+        'Connection spotty right now (network timed out). Tap Post again in a moment.',
+        isNetworkError: true,
+      );
+    } catch (e) {
+      if (e is PostApiException) rethrow;
+      throw const PostApiException(
+        'Connection spotty right now. Tap Post again in a moment.',
+        isNetworkError: true,
+      );
+    }
+  }
+
   /// Creates a post with automatic idempotent retry (`client_post_id`) so weak
   /// Wi-Fi-to-cellular transitions neither drop the post nor create duplicates.
   Future<Post> createPost(Post post, {String? clientPostId}) async {
@@ -152,7 +178,7 @@ class ApiService {
     if (user == null) {
       throw const PostApiException('Please sign in or allow guest session to post.');
     }
-    final idToken = await user.getIdToken();
+    final idToken = await _getBoundedIdToken(user);
     final effectiveClientId = (clientPostId != null && clientPostId.isNotEmpty)
         ? clientPostId
         : (post.id != null && post.id!.isNotEmpty)
@@ -236,7 +262,7 @@ class ApiService {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return null;
-      final idToken = await user.getIdToken();
+      final idToken = await _getBoundedIdToken(user);
 
       final payload = <String, dynamic>{
         if (caption != null) 'caption': caption,
@@ -284,7 +310,7 @@ class ApiService {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return false;
-      final idToken = await user.getIdToken();
+      final idToken = await _getBoundedIdToken(user);
       final response = await _sendRequest(
         'POST',
         Uri.parse('$baseUrl/posts/$postId/report'),
@@ -306,7 +332,7 @@ class ApiService {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return false;
-      final idToken = await user.getIdToken();
+      final idToken = await _getBoundedIdToken(user);
       final response = await _sendRequest(
         'DELETE',
         Uri.parse('$baseUrl/posts/$postId'),
@@ -328,7 +354,7 @@ class ApiService {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return false;
-      final idToken = await user.getIdToken();
+      final idToken = await _getBoundedIdToken(user);
       final response = await _sendRequest(
         'DELETE',
         Uri.parse('$baseUrl/users/me/posts'),

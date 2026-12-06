@@ -176,6 +176,7 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
             return
         }
 
+        arView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         arView.delegate = self
         arView.session.delegate = self
         arView.autoenablesDefaultLighting = true
@@ -1352,6 +1353,11 @@ public class ArCoreViewIOS: NSObject, FlutterPlatformView, ARSessionDelegate, AR
     }
 
     // MARK: - Session Control
+
+    public func sessionInterruptionEnded(_ session: ARSession) {
+        debugLog("ARKit session interruption ended — resuming session")
+        resumeSession()
+    }
 
     private func resumeSession() {
         guard let arView = arView else { return }

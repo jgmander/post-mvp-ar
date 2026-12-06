@@ -1,11 +1,11 @@
 Post Spatial v1.1.1 - What's New & What to Test
 
 What's New:
-1. Open-Sky Tailgate & Parking Mode: AR now supports wide-open outdoor spaces without Street View building facades (golf courses, stadium tailgate lots, parks, beaches, and open parking lots). Existing Sky Balloons appear immediately, and after a brief 4-second scan you can drop a 15m Sky Balloon or Ground Pin with quick "Parked here" and "Tailgate spot" presets.
-2. AR Return-to-Spot Compass: Tapping "View Post in AR" from the 3D Map keeps a compact directional arrow and live meter countdown at the top of the AR view until you reach your car or spot.
-3. Full-Text Building Stickers & Balloon Signs: Fixed the iOS sign-width clipping bug so existing and new Building Stickers, Sky Balloons, and base tether labels show every word cleanly, and added the Ground Pin / Sky Balloon toggle to the 2D Map drop sheet.
+1. Fringe Wi-Fi & 5G Post Reliability: Activated native iOS URLSession Wi-Fi Assist failover across UIScene and added a strict 5-second timeout to auth token refreshes so submitting a post on weak plaza Wi-Fi never locks up on the post screen.
+2. Clean 2D Map Drop Sheet & iPhone Duo Layout Polish: Replaced the blank/stalling Street View header box on the 2D Map creation sheet with an instant Post header so the Drop Post button stays visible without scrolling, added ARKit flexible resize + interruption recovery, and added safe-area responsive chip scaling so labels never clip under the Dynamic Island.
+3. Open-Sky Tailgate Mode, AR Return Compass & Full-Text Stickers: Includes Open-Sky GPS mode for fairways/parking lots, top AR return-to-spot compass, and unclipped 2-line Building Stickers.
 
 What to Test:
-- Check existing storefront stickers and Sky Balloons to confirm full captions ("bike parking inside", "cauliflower tacos are amazing", "parks", "dizzy bird") render without clipping.
-- Try opening AR in an open park, field, or parking lot away from buildings to verify "Open Sky" GPS mode activates smoothly and lets you drop and view a 15m Sky Balloon.
-- Tap a nearby post on the 3D Map -> "View Post in AR" to test the live directional arrow and distance countdown back to your spot.
+- Drop a new Building Sticker or Sky Balloon while walking past restaurant/plaza Wi-Fi and confirm the post saves quickly without locking up.
+- Tap the 2D Map to open "Drop a Post" and verify there is no blank top preview box and the "Drop Post" button is immediately visible.
+- Check the AR creation sheet on iPhone Duo to confirm "Building Sticker" and "Sky Balloon" chips scale cleanly inside the safe area.
