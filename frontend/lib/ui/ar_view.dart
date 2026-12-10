@@ -272,10 +272,10 @@ class _ArViewState extends State<ArView>
   }
 
   Future<void> _updateVPS() async {
-    if (!_arCoreInitialized) return;
+    if (!_arCoreInitialized || _isDropSheetOpen || _isDialogShowing) return;
     try {
       final pose = await arCoreController.getGeospatialPose();
-      if (!mounted) return;
+      if (!mounted || _isDropSheetOpen || _isDialogShowing) return;
       final acc = (pose?['accuracy'] as num?)?.toDouble();
 
       if (acc != null && acc > 0 && acc <= SpatialTrackingPolicy.precisionCeilingMeters) {
@@ -352,6 +352,7 @@ class _ArViewState extends State<ArView>
   // ─── Center Crosshair Raycast Telemetry ─────────────────────────
 
   void _handleCenterHitBuilding(bool isBuilding) {
+    if (_isDropSheetOpen || _isDialogShowing) return;
     if (_isAuraTargetingBuilding != isBuilding && mounted) {
       setState(() => _isAuraTargetingBuilding = isBuilding);
       if (isBuilding && _isRecording) {
@@ -361,7 +362,7 @@ class _ArViewState extends State<ArView>
   }
 
   void _handleCenterTargetChanged(Map<String, dynamic> target) {
-    if (!mounted) return;
+    if (!mounted || _isDropSheetOpen || _isDialogShowing) return;
     setState(() {
       _centerTarget = target;
     });
@@ -519,6 +520,8 @@ class _ArViewState extends State<ArView>
       return;
     }
 
+    setState(() => _isDropSheetOpen = true);
+
     await _showGhostPinSheet(
       lat: lat,
       lng: lng,
@@ -527,7 +530,11 @@ class _ArViewState extends State<ArView>
       hitDistance: hitDistance,
       isOpenSkyMode: isOpenSkyMode,
     ).whenComplete(() {
-      _isDropSheetOpen = false;
+      if (mounted) {
+        setState(() => _isDropSheetOpen = false);
+      } else {
+        _isDropSheetOpen = false;
+      }
     });
   }
 
@@ -844,6 +851,7 @@ class _ArViewState extends State<ArView>
                     TextField(
                       controller: contentController,
                       autofocus: true,
+                      textInputAction: TextInputAction.done,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 16,
@@ -1146,7 +1154,7 @@ class _ArViewState extends State<ArView>
       });
       final postId = post.id ?? name;
       _apiService.viewPost(postId);
-      _isDialogShowing = true;
+      setState(() => _isDialogShowing = true);
 
       showDialog(
         context: context,
@@ -1311,7 +1319,13 @@ class _ArViewState extends State<ArView>
             ),
           ],
         ),
-      ).then((_) => _isDialogShowing = false);
+      ).whenComplete(() {
+        if (mounted) {
+          setState(() => _isDialogShowing = false);
+        } else {
+          _isDialogShowing = false;
+        }
+      });
     } catch (_) {}
   }
 
@@ -1530,16 +1544,23 @@ class _ArViewState extends State<ArView>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: Colors.black,
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
-          ArCoreView(
-            key: _arCoreKey,
-            onArCoreViewCreated: onArCoreViewCreated,
-            enableTapRecognizer: true,
-            enableUpdateListener: true,
-            enablePlaneRenderer: false,
-            debug: kDebugMode,
+          IgnorePointer(
+            ignoring: _isDropSheetOpen || _isDialogShowing,
+            child: ExcludeFocus(
+              excluding: true,
+              child: ArCoreView(
+                key: _arCoreKey,
+                onArCoreViewCreated: onArCoreViewCreated,
+                enableTapRecognizer: true,
+                enableUpdateListener: true,
+                enablePlaneRenderer: false,
+                debug: kDebugMode,
+              ),
+            ),
           ),
           Positioned.fill(
             child: ValueListenableBuilder<int>(

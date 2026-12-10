@@ -1,11 +1,11 @@
 Post Spatial v1.1.1 - What's New & What to Test
 
 What's New:
-- Fringe Wi-Fi & 5G Post Reliability: Wired native iOS URLSession Wi-Fi Assist failover on UIScene and bounded Firebase auth token refreshes (5s max) so dropping posts near shopping-center Wi-Fi never locks up the post spinner.
-- Streamlined 2D Map Drop Sheet & Compact-Screen Polish: Replaced the stalled 220px Street View header box on the 2D Map sheet with an instant Post header (keeping the Drop Post button visible on compact/foldable screens) and added safe-area chip scaling for iPhone Duo and Pixel devices.
-- Open-Sky Tailgate Mode, AR Return Compass & Full-Text Stickers: Full support for open spaces without facades, top directional arrow + meter countdown back to saved spots, and unclipped multi-word 3D sticker labels.
+- Pixel & Gboard AR Keyboard Top-Row Fix: Upgraded the Android ARCore camera surface to non-focusable Hybrid Composition and locked the AR and Map scaffolds against keyboard resizing so opening Gboard in the post composer never blocks top-row keys or causes background camera resize jitter.
+- Smoother Post Composer Input: Paused background AR surface raycast rebuilds while the post sheet is open and isolated 3D Map / AR route layers for responsive typing on Pixel and iPhone.
+- Fringe Wi-Fi Reliability, Compact Map Sheet & Open-Sky Mode: Includes bounded 5s auth token refreshes, native cellular failover, streamlined 2D Map Drop a Post sheet, and Open-Sky Tailgate & Parking Sky Balloons.
 
 What to Test:
-1. Drop a Building Sticker or Sky Balloon outdoors on cellular / edge Wi-Fi and verify instant post saving without spinner hangs.
-2. Tap anywhere on the 2D Map to verify the compact Drop a Post sheet opens cleanly with no blank preview header and the Drop Post button visible right away.
-3. Test on both iPhone (including compact/foldable layouts) and Pixel to verify chip labels, stickers, and Sky Balloons render cleanly.
+1. On Pixel / Android, open the AR camera, tap the center reticle or action button to open the post sheet, and type across Gboard's full top letter and suggestion rows (`q` through `p`) to confirm every key responds cleanly.
+2. Drop a Building Sticker or Sky Balloon from both the AR camera and the 2D Map and verify smooth keyboard dismissal and instant post anchoring.
+3. Switch between the 3D Map and AR camera repeatedly to verify crisp transitions and stable tracking.

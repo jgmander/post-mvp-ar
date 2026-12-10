@@ -672,7 +672,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                                   Navigator.push(
                                     context,
                                     PageRouteBuilder(
-                                      opaque: false,
+                                      opaque: true,
                                       pageBuilder: (_, _, _) => ArView(
                                         initialTargetLat: p.latitude,
                                         initialTargetLng: p.longitude,
@@ -1102,6 +1102,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                   TextField(
                     controller: messageController,
                     enabled: !isSaved && !isSaving,
+                    textInputAction: TextInputAction.done,
                     maxLines: 3,
                     style: const TextStyle(color: Color(0xFF0D1220), fontSize: 16, fontWeight: FontWeight.w800),
                     decoration: InputDecoration(
@@ -1219,7 +1220,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                         Navigator.push(
                           context,
                           PageRouteBuilder(
-                            opaque: false,
+                            opaque: true,
                             pageBuilder: (_, _, _) => ArView(
                               initialTargetLat: coord.latitude,
                               initialTargetLng: coord.longitude,
@@ -1703,23 +1704,27 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
-          GoogleMap(
-            initialCameraPosition: CameraPosition(target: _initialPosition, zoom: 19.5, tilt: 45.0),
-            markers: _markers,
-            onTap: _handleMapTap,
-            myLocationEnabled: _locationGranted,
-            myLocationButtonEnabled: false,
-            zoomControlsEnabled: false,
-            buildingsEnabled: true,
-            mapType: MapType.normal,
-            mapId: Platform.isIOS
-                ? null
-                : const String.fromEnvironment('MAP_ID', defaultValue: ''),
-            onMapCreated: (controller) {
-              _mapController = controller;
-            },
+          ExcludeFocus(
+            excluding: true,
+            child: GoogleMap(
+              initialCameraPosition: CameraPosition(target: _initialPosition, zoom: 19.5, tilt: 45.0),
+              markers: _markers,
+              onTap: _handleMapTap,
+              myLocationEnabled: _locationGranted,
+              myLocationButtonEnabled: false,
+              zoomControlsEnabled: false,
+              buildingsEnabled: true,
+              mapType: MapType.normal,
+              mapId: Platform.isIOS
+                  ? null
+                  : const String.fromEnvironment('MAP_ID', defaultValue: ''),
+              onMapCreated: (controller) {
+                _mapController = controller;
+              },
+            ),
           ),
           Positioned(
             bottom: 100,
@@ -1782,7 +1787,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
               onPressed: () {
                 HapticFeedback.heavyImpact();
                 Navigator.push(context, PageRouteBuilder(
-                  opaque: false,
+                  opaque: true,
                   pageBuilder: (_, _, _) => const ArView(),
                 ));
               },

@@ -84,7 +84,10 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
 
     init {
         methodChannel.setMethodCallHandler(this)
-        arSceneView = ArSceneView(context)
+        arSceneView = ArSceneView(context).apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
         // Set up a tap gesture detector.
         gestureDetector = GestureDetector(
                 context,
@@ -109,7 +112,7 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
 
             arSceneView?.let { view ->
                 frameCounter += 1
-                if (frameCounter % 10 == 0) {
+                if (frameCounter % 10 == 0 && view.isShown) {
                     val target = performCenterRaycast(frame, view)
                     if (target != null) {
                         latestCenterTarget = target
@@ -296,10 +299,12 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
             "dispose" -> {
                 debugLog("Disposing ARCore now")
                 dispose()
+                result.success(null)
             }
             "resume" -> {
                 debugLog("Resuming ARCore now")
                 onResume()
+                result.success(null)
             }
             "getTrackingState" -> {
                 debugLog("1/3: Requested tracking state, returning that back to Flutter now")
@@ -307,11 +312,6 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
                 val trState = arSceneView?.arFrame?.camera?.trackingState
                 debugLog("2/3: Tracking state is " + trState.toString())
                 methodChannel.invokeMethod("getTrackingState", trState.toString())
-            }
-            "resume" -> {
-                debugLog("Forcing onResume from Flutter")
-                onResume()
-                result.success(null)
             }
             "togglePlaneRenderer" -> {
                 debugLog(" Toggle planeRenderer visibility" )
@@ -1385,6 +1385,12 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
     }
 
     override fun dispose() {
+        if (this::activityLifecycleCallbacks.isInitialized) {
+            try {
+                activity.application.unregisterActivityLifecycleCallbacks(this.activityLifecycleCallbacks)
+            } catch (_: Exception) {
+            }
+        }
         if (arSceneView != null) {
             onPause()
             onDestroy()

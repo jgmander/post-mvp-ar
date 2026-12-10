@@ -35,7 +35,10 @@ open class BaseArCoreView(val activity: Activity, context: Context, messenger: B
         methodChannel.setMethodCallHandler(this)
         if (ArCoreUtils.checkIsSupportedDeviceOrFinish(activity)) {
             isSupportedDevice = true
-            arSceneView = ArSceneView(context)
+            arSceneView = ArSceneView(context).apply {
+                isFocusable = false
+                isFocusableInTouchMode = false
+            }
             ArCoreUtils.requestCameraPermission(activity, RC_PERMISSIONS)
             setupLifeCycle(context)
         }
@@ -89,6 +92,12 @@ open class BaseArCoreView(val activity: Activity, context: Context, messenger: B
     }
 
     override fun dispose() {
+        if (this::activityLifecycleCallbacks.isInitialized) {
+            try {
+                activity.application.unregisterActivityLifecycleCallbacks(this.activityLifecycleCallbacks)
+            } catch (_: Exception) {
+            }
+        }
         if (arSceneView != null) {
             onPause()
             onDestroy()
