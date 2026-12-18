@@ -2,287 +2,1192 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Post Spatial — Smart Scan</title>
-  <meta name="description" content="Discover spatial notes, memories, and announcements anchored to this physical space in Augmented Reality." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Post Spatial | See What Is Stuck to This Spot</title>
+  <meta name="description" content="Hidden 3D notes stuck to real buildings. Point your camera to see what locals left right here, or stick your own note by voice in seconds." />
+  <meta property="og:title" content="Post Spatial | Notes Stuck to the Real World" />
+  <meta property="og:description" content="Tap to preview real 3D notes anchored to this spot, then open your AR camera to see them live on the building." />
+  <meta property="og:image" content="https://get-post.co/assets/qr_code.png" />
   <link rel="icon" href="assets/post_icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
 
   <script>
-    // ── Instant Device Detection & Routing ──
     (function() {
-      var ua = navigator.userAgent || navigator.vendor || window.opera;
-      var iosLink = "https://apps.apple.com/app/post-spatial/id6760303644";
+      var ua = navigator.userAgent || navigator.vendor || "";
+      var params = new URLSearchParams(window.location.search);
+      var iosStore = "https://apps.apple.com/us/app/post-spatial/id6760303644";
+      var androidStore = "https://play.google.com/apps/testing/com.post.spatial";
+      var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      var isAndroid = /android/i.test(ua);
 
-      // Detect iOS (iPhone, iPad, iPod) -> Instant redirect to live App Store
-      if (/iPad|iPhone|iPod/.test(ua) && !window.MSStream) {
-        window.location.replace(iosLink);
-        return;
+      if (isIOS) {
+        document.documentElement.classList.add("is-ios");
+      } else if (isAndroid) {
+        document.documentElement.classList.add("is-android");
+      } else {
+        document.documentElement.classList.add("is-desktop");
       }
 
-      // Detect Android: don't auto-redirect to broken 404, customize UI for Early Access
-      if (/android/i.test(ua)) {
-        document.documentElement.classList.add("is-android");
+      if (params.get("redirect") === "1") {
+        window.location.replace(isAndroid ? androidStore : iosStore);
       }
     })();
   </script>
 
   <style>
+    :root {
+      --bg: #070C18;
+      --surface: #0E1629;
+      --surface-elevated: #14203A;
+      --post-blue: #1A8CFF;
+      --post-blue-bright: #4DA6FF;
+      --post-blue-glow: rgba(26, 140, 255, 0.38);
+      --live-cyan: #00E5FF;
+      --sky-amber: #FF9F1C;
+      --text: #F4F7FF;
+      --text-muted: #94A3B8;
+      --border: rgba(255, 255, 255, 0.12);
+    }
+
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
     body {
-      background-color: #0D1220;
-      color: #F0F4FF;
+      background: radial-gradient(circle at 50% 0%, rgba(26, 140, 255, 0.18) 0%, transparent 52%), var(--bg);
+      color: var(--text);
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
+      line-height: 1.5;
+      padding-bottom: 138px;
       overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
     }
-    .background-glow {
-      position: fixed;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      width: 600px;
-      height: 600px;
-      background: radial-gradient(circle, rgba(0, 229, 255, 0.12) 0%, rgba(179, 136, 255, 0.08) 50%, transparent 70%);
-      filter: blur(80px);
-      pointer-events: none;
-      z-index: 0;
+
+    .shell {
+      max-width: 540px;
+      margin: 0 auto;
+      padding: 18px 18px 32px;
     }
-    .card {
-      position: relative;
-      z-index: 1;
-      background: rgba(22, 27, 37, 0.85);
-      border: 1px solid rgba(0, 229, 255, 0.2);
-      border-radius: 28px;
-      padding: 48px 36px;
-      max-width: 460px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 40px rgba(0, 229, 255, 0.1);
-      backdrop-filter: blur(16px);
-    }
-    .logo-badge {
-      width: 88px;
-      height: 88px;
-      margin: 0 auto 24px;
-      background: #141F35;
-      border: 2px solid #00E5FF;
-      border-radius: 22px;
+
+    /* Top Brand Bar */
+    .topbar {
       display: flex;
       align-items: center;
-      justify-content: center;
-      box-shadow: 0 0 30px rgba(0, 229, 255, 0.35);
-      overflow: hidden;
+      justify-content: space-between;
+      margin-bottom: 18px;
     }
-    .logo-badge img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-    h1 {
-      font-size: 26px;
-      font-weight: 800;
-      letter-spacing: -0.5px;
-      margin-bottom: 12px;
-      color: #F0F4FF;
-    }
-    .gradient-text {
-      background: linear-gradient(135deg, #00E5FF 0%, #B388FF 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-    p {
-      font-size: 15px;
-      line-height: 1.6;
-      color: #8896B0;
-      margin-bottom: 24px;
-    }
-    .qr-preview {
-      background: rgba(13, 18, 32, 0.7);
-      border: 1px solid rgba(0, 229, 255, 0.25);
-      border-radius: 20px;
-      padding: 16px;
-      margin-bottom: 24px;
+    .brand-lockup {
       display: inline-flex;
-      flex-direction: column;
       align-items: center;
       gap: 10px;
-    }
-    .qr-preview img {
-      width: 140px;
-      height: 140px;
-      border-radius: 12px;
-      background: #FFFFFF;
-      padding: 6px;
-    }
-    .qr-preview span {
-      font-size: 12px;
-      font-weight: 500;
-      color: #00E5FF;
-      letter-spacing: 0.2px;
-    }
-    .actions {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .btn {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      padding: 13px 20px;
-      border-radius: 14px;
-      font-weight: 600;
-      font-size: 14px;
       text-decoration: none;
-      transition: all 0.2s ease;
+      color: var(--text);
     }
-    .btn-ios {
-      background: #F0F4FF;
-      color: #0D1220;
+    .brand-wordmark {
+      font-weight: 900;
+      font-size: 18px;
+      letter-spacing: -0.03em;
     }
-    .btn-ios:hover {
-      background: #FFFFFF;
-      transform: translateY(-2px);
-      box-shadow: 0 8px 24px rgba(240, 244, 255, 0.25);
-    }
-    .btn-android {
-      background: #16223B;
-      color: #00E5FF;
-      border: 1px solid rgba(0, 229, 255, 0.35);
-    }
-    .btn-android:hover {
-      background: #1C2D50;
-      transform: translateY(-2px);
-      box-shadow: 0 8px 24px rgba(0, 229, 255, 0.2);
-    }
-    .android-card {
-      display: none;
-      background: rgba(13, 18, 32, 0.9);
-      border: 1px solid rgba(0, 229, 255, 0.35);
-      border-radius: 20px;
-      padding: 24px 20px;
-      margin-bottom: 24px;
-      text-align: center;
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), 0 0 25px rgba(0, 229, 255, 0.15);
-    }
-    .badge-pill {
+    .live-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 12px;
+      padding: 5px 11px;
       border-radius: 999px;
+      background: rgba(26, 140, 255, 0.14);
+      border: 1px solid rgba(26, 140, 255, 0.42);
+      color: #8CC5FF;
       font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
+      font-weight: 800;
+      letter-spacing: 0.04em;
       text-transform: uppercase;
-      margin-bottom: 12px;
     }
-    .badge-alpha {
-      background: rgba(179, 136, 255, 0.15);
-      color: #D1B3FF;
-      border: 1px solid rgba(179, 136, 255, 0.35);
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--live-cyan);
+      box-shadow: 0 0 10px var(--live-cyan);
+      animation: pulseDot 1.8s infinite;
     }
-    html.is-android .android-card {
-      display: block;
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
     }
-    html.is-android .qr-preview {
+
+    /* Hero Value Prop */
+    .hero-copy {
+      margin-bottom: 16px;
+    }
+    .hero-copy h1 {
+      font-size: clamp(26px, 7vw, 34px);
+      font-weight: 900;
+      letter-spacing: -0.035em;
+      line-height: 1.08;
+      margin-bottom: 8px;
+    }
+    .accent-blue {
+      background: linear-gradient(135deg, #4DA6FF 0%, #1A8CFF 55%, #00E5FF 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .hero-copy p {
+      color: var(--text-muted);
+      font-size: 14.5px;
+      line-height: 1.5;
+    }
+
+    /* Featured Scanned Spot Card (shown when ?id= is present) */
+    .featured-spot {
       display: none;
+      margin-bottom: 18px;
+      padding: 16px;
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(26, 140, 255, 0.22), rgba(14, 22, 41, 0.96));
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 28px var(--post-blue-glow);
     }
-    html.is-android .desktop-actions {
-      display: none;
+    .featured-spot.visible { display: block; }
+    .featured-eyebrow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #93C5FD;
+      margin-bottom: 8px;
     }
-    .footer-note {
-      margin-top: 24px;
+    .featured-caption {
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      color: #FFFFFF;
+      margin-bottom: 10px;
+    }
+    .featured-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
       font-size: 12px;
-      color: #4A607A;
+      color: #CBD5E1;
     }
-    .site-link {
-      margin-top: 14px;
-    }
-    .site-link a {
-      color: #00E5FF;
+    .featured-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      color: #070C18;
+      font-weight: 800;
+      font-size: 11.5px;
       text-decoration: none;
-      font-size: 13px;
-      font-weight: 500;
-      opacity: 0.85;
-      transition: opacity 0.2s;
     }
-    .site-link a:hover {
-      opacity: 1;
+
+    /* Interactive 3D Storefront Window Micro-Demo */
+    .stage-wrap {
+      perspective: 960px;
+      margin-bottom: 14px;
+    }
+    .storefront-stage {
+      position: relative;
+      height: 256px;
+      border-radius: 24px;
+      overflow: hidden;
+      background:
+        linear-gradient(180deg, rgba(8, 15, 32, 0.35) 0%, rgba(7, 12, 24, 0.72) 100%),
+        linear-gradient(135deg, #13223E 0%, #0B1528 55%, #091020 100%);
+      border: 1.5px solid rgba(26, 140, 255, 0.38);
+      box-shadow: 0 22px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      transform-style: preserve-3d;
+      transition: transform 0.18s ease-out;
+      cursor: crosshair;
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    /* Architectural Facade Grid + Awning + Storefront Glass */
+    .facade-grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(77, 166, 255, 0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(77, 166, 255, 0.08) 1px, transparent 1px);
+      background-size: 32px 32px;
+      pointer-events: none;
+    }
+    .facade-building {
+      position: absolute;
+      inset: 28px 22px 18px;
+      border: 1.5px solid rgba(148, 163, 184, 0.22);
+      border-radius: 14px 14px 6px 6px;
+      background: linear-gradient(180deg, rgba(22, 35, 64, 0.75) 0%, rgba(13, 22, 42, 0.88) 100%);
+      pointer-events: none;
+    }
+    .facade-awning {
+      position: absolute;
+      left: -6px;
+      right: -6px;
+      top: 52px;
+      height: 22px;
+      border-radius: 6px 6px 10px 10px;
+      background: repeating-linear-gradient(
+        90deg,
+        rgba(26, 140, 255, 0.38) 0px,
+        rgba(26, 140, 255, 0.38) 18px,
+        rgba(15, 26, 48, 0.85) 18px,
+        rgba(15, 26, 48, 0.85) 36px
+      );
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+    .facade-window {
+      position: absolute;
+      left: 16px;
+      right: 88px;
+      top: 86px;
+      bottom: 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: radial-gradient(circle at 40% 35%, rgba(255, 196, 107, 0.14), rgba(9, 16, 32, 0.65));
+    }
+    .facade-door {
+      position: absolute;
+      right: 16px;
+      width: 58px;
+      top: 86px;
+      bottom: 0;
+      border-radius: 8px 8px 0 0;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-bottom: none;
+      background: rgba(8, 13, 26, 0.72);
+    }
+
+    /* HUD Badges inside AR Stage */
+    .hud-top {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .hud-vps {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(7, 12, 24, 0.82);
+      border: 1px solid rgba(0, 229, 255, 0.45);
+      color: var(--live-cyan);
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .hud-hint {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(26, 140, 255, 0.88);
+      color: #FFFFFF;
+      font-size: 10.5px;
+      font-weight: 800;
+      box-shadow: 0 4px 14px rgba(26, 140, 255, 0.45);
+    }
+
+    /* Die-Cut Vinyl Building Stickers on the 3D Wall */
+    .vinyl-sticker {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px 7px 8px;
+      border-radius: 13px;
+      background: var(--post-blue);
+      color: #FFFFFF;
+      border: 2.2px solid #FFFFFF;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5), 0 0 18px rgba(26, 140, 255, 0.48);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      max-width: 215px;
+      z-index: 5;
+      transform: translate(-50%, -50%) translateZ(26px);
+      animation: stickerSlap 0.36s cubic-bezier(0.2, 1.45, 0.35, 1) both;
+      pointer-events: none;
+    }
+    .vinyl-sticker.is-today {
+      background: #0B1326;
+      border-color: var(--live-cyan);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55), 0 0 16px rgba(0, 229, 255, 0.32);
+    }
+    .vinyl-sticker.is-user {
+      background: linear-gradient(135deg, #1A8CFF 0%, #0A66DB 100%);
+      border-width: 2.6px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6), 0 0 26px rgba(26, 140, 255, 0.85);
+      z-index: 7;
+    }
+    .vinyl-sticker span {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.22;
+    }
+    @keyframes stickerSlap {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(1.75) rotate(-6deg); }
+      65% { opacity: 1; transform: translate(-50%, -50%) scale(0.93) rotate(1.5deg); }
+      100% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(-1deg); }
+    }
+
+    /* Interactive Demo Controls (Quick Chips + Custom Voice/Text Input) */
+    .demo-composer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 12px;
+      margin-bottom: 22px;
+    }
+    .demo-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .chip-row {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      scrollbar-width: none;
+    }
+    .chip-row::-webkit-scrollbar { display: none; }
+    .vibe-chip {
+      flex-shrink: 0;
+      border: 1px solid rgba(26, 140, 255, 0.35);
+      background: rgba(26, 140, 255, 0.11);
+      color: #DCEBFF;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .vibe-chip:hover, .vibe-chip.active {
+      background: var(--post-blue);
+      border-color: #FFFFFF;
+      color: #FFFFFF;
+    }
+    .try-input-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .try-input {
+      flex: 1;
+      background: #080E1D;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      outline: none;
+    }
+    .try-input:focus { border-color: var(--post-blue); }
+    .mic-btn, .slap-btn {
+      border: none;
+      border-radius: 12px;
+      height: 40px;
+      font-family: inherit;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .mic-btn {
+      width: 40px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .mic-btn.listening {
+      background: #EF4444;
+      border-color: #FFFFFF;
+      animation: pulseDot 1s infinite;
+    }
+    .slap-btn {
+      padding: 0 14px;
+      background: var(--post-blue);
+      color: #FFFFFF;
+      font-size: 12.5px;
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+    }
+    .slap-btn:active, .mic-btn:active { transform: scale(0.95); }
+    .draft-ready-banner {
+      display: none;
+      margin-top: 9px;
+      padding: 8px 11px;
+      border-radius: 11px;
+      background: rgba(0, 229, 255, 0.11);
+      border: 1px solid rgba(0, 229, 255, 0.35);
+      color: #CFFAFE;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .draft-ready-banner.visible { display: block; }
+
+    /* Live Neighborhood X-Ray Feed */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .section-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .loc-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .loc-tabs::-webkit-scrollbar { display: none; }
+    .loc-tab {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .loc-tab.active {
+      background: rgba(26, 140, 255, 0.2);
+      border-color: var(--post-blue);
+      color: #FFFFFF;
+    }
+    .feed-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin-bottom: 24px;
+    }
+    .feed-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .feed-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .feed-caption {
+      font-size: 14px;
+      font-weight: 800;
+      color: #FFFFFF;
+      margin-bottom: 2px;
+      word-break: break-word;
+    }
+    .feed-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .tag-pill {
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 800;
+    }
+    .tag-forever {
+      background: rgba(26, 140, 255, 0.18);
+      color: #7CC0FF;
+    }
+    .tag-today {
+      background: rgba(0, 229, 255, 0.14);
+      color: var(--live-cyan);
+    }
+    .tag-balloon {
+      background: rgba(255, 159, 28, 0.16);
+      color: #FFB74D;
+    }
+    .dist-badge {
+      flex-shrink: 0;
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #93C5FD;
+      background: rgba(26, 140, 255, 0.12);
+      padding: 5px 9px;
+      border-radius: 10px;
+    }
+
+    /* 3-Step Visual Learning Strip */
+    .how-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    .how-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .how-step {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .how-num {
+      flex-shrink: 0;
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: rgba(26, 140, 255, 0.2);
+      border: 1.5px solid var(--post-blue);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .how-step h3 {
+      font-size: 13.5px;
+      font-weight: 800;
+      margin-bottom: 2px;
+    }
+    .how-step p {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* Desktop Scannable QR Box */
+    .desktop-qr-card {
+      display: none;
+      align-items: center;
+      gap: 16px;
+      padding: 16px;
+      border-radius: 20px;
+      background: var(--surface-elevated);
+      border: 1px solid rgba(26, 140, 255, 0.35);
+      margin-bottom: 18px;
+    }
+    html.is-desktop .desktop-qr-card { display: flex; }
+    .desktop-qr-card img {
+      width: 96px;
+      height: 96px;
+      border-radius: 14px;
+      background: #FFFFFF;
+      padding: 4px;
+      flex-shrink: 0;
+    }
+
+    .footer-links {
+      text-align: center;
+      font-size: 12px;
+      color: #64748B;
+      margin-top: 8px;
+    }
+    .footer-links a {
+      color: #8CC5FF;
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    /* Sticky Smart Download & Return Bar */
+    .sticky-cta {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 50;
+      background: rgba(7, 12, 24, 0.92);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid rgba(26, 140, 255, 0.28);
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+    .sticky-inner {
+      max-width: 540px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .store-row {
+      display: flex;
+      gap: 8px;
+    }
+    .cta-primary {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      height: 48px;
+      border-radius: 14px;
+      font-weight: 800;
+      font-size: 14.5px;
+      text-decoration: none;
+      transition: transform 0.14s ease;
+    }
+    .cta-primary:active { transform: scale(0.98); }
+    .cta-ios {
+      background: #FFFFFF;
+      color: #070C18;
+    }
+    .cta-android {
+      background: var(--post-blue);
+      color: #FFFFFF;
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+    }
+    html.is-ios .cta-android { display: none; }
+    html.is-android .cta-ios { display: none; }
+
+    .cta-deep-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .open-ar-link {
+      flex: 1;
+      text-align: center;
+      color: #93C5FD;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      padding: 4px 8px;
+    }
+    .open-ar-link strong {
+      color: #FFFFFF;
       text-decoration: underline;
     }
   </style>
 </head>
 <body>
-  <div class="background-glow"></div>
-  <div class="card">
-    <div class="logo-badge">
-      <img src="assets/post_icon.png" alt="Post Spatial Logo" />
-    </div>
-    <h1>Look Closer. <br /><span class="gradient-text">Post Spatial</span></h1>
-    <p>This physical space holds digital notes, art, and messages anchored in Augmented Reality.</p>
 
-    <div class="qr-preview">
-      <img src="assets/qr_code.png" alt="Scan QR Code to open Post Spatial" />
-      <span>Scan with phone camera to open in AR</span>
-    </div>
+  <!-- Reusable SVG Def for Post Folded-Note 'P' Spatial Mark -->
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <g id="post-note-mark">
+        <path d="M11.2 3.2 H26.4 L34.8 11.6 V26.2 Q34.8 31.2 29.8 31.2 H24.0 L20.0 37.6 L16.0 31.2 H10.2 Q5.2 31.2 5.2 26.2 V8.2 Q5.2 3.2 10.2 3.2 Z"
+              fill="currentColor" stroke="#FFFFFF" stroke-width="2.3" stroke-linejoin="round" />
+        <path d="M26.4 3.2 V9.8 Q26.4 11.6 28.2 11.6 H34.8 Z" fill="#FFFFFF" fill-opacity="0.92" />
+        <path d="M14.5 25.2 V10.8 H19.2 A3.8 3.8 0 0 1 19.2 18.4 H14.5"
+              fill="none" stroke="#FFFFFF" stroke-width="4.1" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </defs>
+  </svg>
 
-    <!-- Android Early Access Card (Shown when scanned on Android devices) -->
-    <div class="android-card">
-      <div class="badge-pill badge-alpha">Android Early Access</div>
-      <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;color:#F0F4FF;">Closed Alpha Preview</h2>
-      <p style="font-size:13px;line-height:1.55;color:#8896B0;margin-bottom:18px;">
-        Post Spatial is live on iOS, and Android is rolling out via Closed Early Access. Tap below to join our Google Play testing group and unlock the app.
-      </p>
-      <a href="https://play.google.com/apps/testing/com.post.spatial" class="btn btn-android" style="width:100%;margin-bottom:12px;">
-        <svg width="18" height="18" viewBox="0 0 512 512" fill="none">
-          <path d="M325.3 234.3L104.6 13l280.8 161.2-60.1 59.9.0-.1z" fill="#00E5FF"/>
-          <path d="M47 0C44 2.8 42.2 6.9 42.2 12.1v487.8c0 5.2 1.8 9.3 4.8 12.1l255.3-256L47 0z" fill="#00B0FF"/>
-          <path d="M325.3 277.7l60.1 59.9L104.6 499l220.7-221.3z" fill="#80D8FF"/>
-          <path d="M441 234.3l-55.6-32.2-60.1 59.9 60.1 59.9 55.6-32.2c16-9.2 16-24.2 0-33.4z" fill="#B388FF"/>
+  <main class="shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <a href="/" class="brand-lockup">
+        <svg width="34" height="34" viewBox="0 0 40 40" style="color:#1A8CFF;filter:drop-shadow(0 0 10px rgba(26,140,255,0.45));">
+          <use href="#post-note-mark" />
         </svg>
-        Join Google Play Early Access
+        <span class="brand-wordmark">Post Spatial</span>
       </a>
-      <a href="https://apps.apple.com/app/post-spatial/id6760303644" style="color:#7A90B0;font-size:12px;text-decoration:none;display:block;">
-        Have an iPhone? <span style="color:#00E5FF;text-decoration:underline;">Download on App Store</span>
-      </a>
-    </div>
+      <div class="live-pill">
+        <span class="live-dot"></span>
+        <span>AR Spot Preview</span>
+      </div>
+    </header>
 
-    <!-- Desktop Fallback Actions -->
-    <div class="actions desktop-actions">
-      <a href="https://apps.apple.com/app/post-spatial/id6760303644" class="btn btn-ios">
-        <svg width="18" height="18" viewBox="0 0 170 170" fill="currentColor">
-          <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.16-1.9-14.42-6.08-3.7-3.04-7.6-7.7-11.71-13.98-5.74-8.81-10.37-18.9-13.88-30.27-3.51-11.37-5.27-22.06-5.27-32.08 0-14.28 3.6-26.04 10.8-35.29 7.2-9.24 16.32-13.98 27.35-14.2 4.69 0 10.02 1.34 16 4.02 5.99 2.68 9.94 4.08 11.87 4.2 2.22-.24 6.34-1.63 12.37-4.17 6.03-2.54 11.28-3.74 15.75-3.6 11.71.55 21.05 4.67 28.02 12.37-10.42 6.35-15.52 15.11-15.3 26.29.22 8.71 3.51 16.03 9.87 21.96 6.35 5.92 13.92 9.24 22.71 9.94-2.22 6.64-4.89 13.2-8.02 19.68zM119.22 33.15c0-6.9 2.45-13.43 7.35-19.6C131.47 7.37 137.6 2.7 144.97.1c.88 5.76-.11 11.76-2.98 18-2.87 6.23-7.23 11.05-13.08 14.47-.98.54-2.07.98-3.27 1.3-1.2.33-2.34.54-3.41.65-.65-.43-.99-1.2-.99-1.37z"/>
-        </svg>
-        Download on App Store
-      </a>
-      <a href="https://play.google.com/apps/testing/com.post.spatial" class="btn btn-android">
-        <svg width="18" height="18" viewBox="0 0 512 512" fill="none">
-          <path d="M325.3 234.3L104.6 13l280.8 161.2-60.1 59.9.0-.1z" fill="#00E5FF"/>
-          <path d="M47 0C44 2.8 42.2 6.9 42.2 12.1v487.8c0 5.2 1.8 9.3 4.8 12.1l255.3-256L47 0z" fill="#00B0FF"/>
-          <path d="M325.3 277.7l60.1 59.9L104.6 499l220.7-221.3z" fill="#80D8FF"/>
-          <path d="M441 234.3l-55.6-32.2-60.1 59.9 60.1 59.9 55.6-32.2c16-9.2 16-24.2 0-33.4z" fill="#B388FF"/>
-        </svg>
-        Google Play Early Access
-      </a>
-    </div>
+    <!-- Crisp Value Proposition -->
+    <section class="hero-copy">
+      <h1>Hidden notes stuck to <span class="accent-blue">real buildings.</span></h1>
+      <p>Point your camera to reveal 3D notes locals left on walls around you, or dictate a hands-free note by voice in seconds.</p>
+    </section>
 
-    <div class="footer-note">
-      iOS Live on App Store • Android in Closed Alpha
-    </div>
+    <!-- Featured Spot Note (automatically hydrated when scanning a specific ?id= Spot QR) -->
+    <section id="featured-spot" class="featured-spot" aria-live="polite">
+      <div class="featured-eyebrow">
+        <span id="featured-type-label">Pinned to This Exact Spot</span>
+        <span id="featured-ttl-label">Forever Sticker</span>
+      </div>
+      <div id="featured-caption" class="featured-caption">Loading anchored note...</div>
+      <div class="featured-meta">
+        <span id="featured-creator">Anchored with ARCore Geospatial</span>
+        <a id="featured-link" href="#" target="_blank" rel="noopener noreferrer" class="featured-link" style="display:none;">Open Link ↗</a>
+      </div>
+    </section>
 
-    <div class="site-link">
-      <a href="/">Learn more about Post Spatial →</a>
+    <!-- Mechanic A: Interactive 3-Second 3D Storefront Sticker-Slap Micro-Demo -->
+    <section class="stage-wrap" aria-label="Interactive 3D Storefront Sticker Demo">
+      <div id="storefront-stage" class="storefront-stage">
+        <div class="facade-grid"></div>
+        <div class="facade-building">
+          <div class="facade-awning"></div>
+          <div class="facade-window"></div>
+          <div class="facade-door"></div>
+        </div>
+
+        <div class="hud-top">
+          <div class="hud-vps">
+            <span class="live-dot"></span>
+            <span>3D FACADE LOCKED</span>
+          </div>
+          <div id="hud-hint" class="hud-hint">Tap wall to stick a note</div>
+        </div>
+
+        <!-- Pre-anchored neighborhood stickers -->
+        <div class="vinyl-sticker" style="left:33%;top:46%;">
+          <svg width="20" height="20" viewBox="0 0 40 40" style="color:#1A8CFF;flex-shrink:0;"><use href="#post-note-mark" /></svg>
+          <span>Secret espresso tonic inside</span>
+        </div>
+        <div class="vinyl-sticker is-today" style="left:68%;top:72%;">
+          <svg width="20" height="20" viewBox="0 0 40 40" style="color:#0B1326;flex-shrink:0;"><use href="#post-note-mark" /></svg>
+          <span>⚡ Live acoustic set till 9pm</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hands-Free Voice / Quick Chip Try-It Bar -->
+    <section class="demo-composer">
+      <div class="demo-label-row">
+        <span>Try sticking a 3D note onto the storefront above:</span>
+        <span id="char-count">0/52</span>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="vibe-chip active" data-caption="Best cortado on the block">Best cortado on the block</button>
+        <button type="button" class="vibe-chip" data-caption="Ask for the sunny back patio">Ask for the sunny back patio</button>
+        <button type="button" class="vibe-chip" data-caption="We parked on Level 3 West">We parked on Level 3 West</button>
+      </div>
+      <div class="try-input-row">
+        <input id="try-input" class="try-input" type="text" maxlength="52" value="Best cortado on the block" aria-label="Preview note text" />
+        <button id="mic-btn" type="button" class="mic-btn" title="Dictate note by voice" aria-label="Dictate note by voice">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/>
+          </svg>
+        </button>
+        <button id="slap-btn" type="button" class="slap-btn">Stick It</button>
+      </div>
+      <div id="draft-banner" class="draft-ready-banner">
+        Locked onto preview wall! Get the app below to anchor <strong id="draft-preview-text"></strong> to a real building in AR.
+      </div>
+    </section>
+
+    <!-- Mechanic B: Live Neighborhood X-Ray Feed -->
+    <section aria-label="Live Nearby Spatial Notes">
+      <div class="section-head">
+        <h2 class="section-title">Live Notes Anchored Nearby</h2>
+        <span id="feed-status" style="font-size:11.5px;color:#64748B;">Real-time AR feed</span>
+      </div>
+      <div class="loc-tabs">
+        <button type="button" class="loc-tab" data-loc="near">📍 Near Me</button>
+        <button type="button" class="loc-tab active" data-loc="la" data-lat="33.9765" data-lng="-118.4165">LA · Runway Playa Vista</button>
+        <button type="button" class="loc-tab" data-loc="nyc" data-lat="40.7287" data-lng="-74.0078">NYC · Hudson Sq</button>
+      </div>
+      <div id="feed-grid" class="feed-grid"></div>
+    </section>
+
+    <!-- 3-Step Visual Learning Strip -->
+    <section class="how-card">
+      <h2 class="section-title">Why Post Feels Magical Outdoors</h2>
+      <div class="how-grid">
+        <div class="how-step">
+          <div class="how-num">1</div>
+          <div>
+            <h3>Point at Any Building or Open Plaza</h3>
+            <p>Google Visual Positioning matches 3D building geometry so notes stay glued to exact walls, doors, and plazas.</p>
+          </div>
+        </div>
+        <div class="how-step">
+          <div class="how-num">2</div>
+          <div>
+            <h3>Hands-Free Voice & Wearable Dictation</h3>
+            <p>Tap the mic shutter (or speak through AirPods, watch, or smart glasses) to stick a note with zero typing.</p>
+          </div>
+        </div>
+        <div class="how-step">
+          <div class="how-num">3</div>
+          <div>
+            <h3>Today Pop-Ups or Forever Gems</h3>
+            <p>Drop 24-hour Sky Balloons for tailgates and parking spots, or sign in to anchor permanent Building Stickers and print Spot QRs.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Desktop QR Card -->
+    <section class="desktop-qr-card">
+      <img src="assets/qr_code.png" alt="Scan QR Code to open Post Spatial on your phone" />
+      <div>
+        <h3 style="font-size:15px;font-weight:800;margin-bottom:4px;">On a computer? Scan with your phone camera</h3>
+        <p style="font-size:12.5px;color:var(--text-muted);">Post uses your phone's AR camera outdoors. Point your iPhone or Android camera at this QR code to jump straight in.</p>
+      </div>
+    </section>
+
+    <div class="footer-links">
+      <a href="/">Explore Full Product Site</a> · <a href="/privacy">Privacy</a> · <a href="/support">Support</a>
     </div>
-  </div>
+  </main>
+
+  <!-- Mechanic C: Sticky Smart Download & Return Bar -->
+  <aside class="sticky-cta" aria-label="Download Post Spatial">
+    <div class="sticky-inner">
+      <div class="store-row">
+        <a id="store-ios" href="https://apps.apple.com/us/app/post-spatial/id6760303644" class="cta-primary cta-ios">
+          <svg width="18" height="18" viewBox="0 0 170 170" fill="currentColor">
+            <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.16-1.9-14.42-6.08-3.7-3.04-7.6-7.7-11.71-13.98-5.74-8.81-10.37-18.9-13.88-30.27-3.51-11.37-5.27-22.06-5.27-32.08 0-14.28 3.6-26.04 10.8-35.29 7.2-9.24 16.32-13.98 27.35-14.2 4.69 0 10.02 1.34 16 4.02 5.99 2.68 9.94 4.08 11.87 4.2 2.22-.24 6.34-1.63 12.37-4.17 6.03-2.54 11.28-3.74 15.75-3.6 11.71.55 21.05 4.67 28.02 12.37-10.42 6.35-15.52 15.11-15.3 26.29.22 8.71 3.51 16.03 9.87 21.96 6.35 5.92 13.92 9.24 22.71 9.94-2.22 6.64-4.89 13.2-8.02 19.68zM119.22 33.15c0-6.9 2.45-13.43 7.35-19.6C131.47 7.37 137.6 2.7 144.97.1c.88 5.76-.11 11.76-2.98 18-2.87 6.23-7.23 11.05-13.08 14.47-.98.54-2.07.98-3.27 1.3-1.2.33-2.34.54-3.41.65-.65-.43-.99-1.2-.99-1.37z"/>
+          </svg>
+          <span>Get Post on App Store</span>
+        </a>
+        <a id="store-android" href="https://play.google.com/apps/testing/com.post.spatial" class="cta-primary cta-android">
+          <svg width="17" height="17" viewBox="0 0 512 512" fill="none">
+            <path d="M325.3 234.3L104.6 13l280.8 161.2-60.1 59.9z" fill="#FFFFFF"/>
+            <path d="M47 0C44 2.8 42.2 6.9 42.2 12.1v487.8c0 5.2 1.8 9.3 4.8 12.1l255.3-256L47 0z" fill="#BAE6FD"/>
+            <path d="M325.3 277.7l60.1 59.9L104.6 499l220.7-221.3z" fill="#E0F2FE"/>
+            <path d="M441 234.3l-55.6-32.2-60.1 59.9 60.1 59.9 55.6-32.2c16-9.2 16-24.2 0-33.4z" fill="#FFFFFF"/>
+          </svg>
+          <span>Get Post on Google Play</span>
+        </a>
+      </div>
+      <div class="cta-deep-row">
+        <a id="open-ar-btn" href="postspatial://scan" class="open-ar-link">
+          Already have Post? <strong>Open This Spot in AR Camera →</strong>
+        </a>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    (function() {
+      var API_BASE = "https://post-mvp-backend-clb6khb3uq-uc.a.run.app";
+      var params = new URLSearchParams(window.location.search);
+      var spotId = params.get("id") || "";
+      var paramLat = parseFloat(params.get("lat") || "");
+      var paramLng = parseFloat(params.get("lng") || "");
+
+      var stage = document.getElementById("storefront-stage");
+      var input = document.getElementById("try-input");
+      var charCount = document.getElementById("char-count");
+      var slapBtn = document.getElementById("slap-btn");
+      var micBtn = document.getElementById("mic-btn");
+      var hudHint = document.getElementById("hud-hint");
+      var draftBanner = document.getElementById("draft-banner");
+      var draftPreviewText = document.getElementById("draft-preview-text");
+      var openArBtn = document.getElementById("open-ar-btn");
+      var feedGrid = document.getElementById("feed-grid");
+      var feedStatus = document.getElementById("feed-status");
+      var userStickerEl = null;
+      var activeDraft = "";
+      var activeCoords = (!isNaN(paramLat) && !isNaN(paramLng))
+        ? { lat: paramLat, lng: paramLng }
+        : { lat: 33.9765, lng: -118.4165 };
+
+      function syncCharCount() {
+        charCount.textContent = input.value.length + "/52";
+      }
+      syncCharCount();
+      input.addEventListener("input", syncCharCount);
+
+      function updateDeepLink() {
+        var qp = new URLSearchParams();
+        if (spotId) qp.set("id", spotId);
+        if (activeCoords.lat && activeCoords.lng) {
+          qp.set("lat", activeCoords.lat.toFixed(5));
+          qp.set("lng", activeCoords.lng.toFixed(5));
+        }
+        if (activeDraft) qp.set("draft", activeDraft);
+        var qs = qp.toString();
+        openArBtn.href = "postspatial://scan" + (qs ? "?" + qs : "");
+      }
+      updateDeepLink();
+
+      // 3D Parallax Tilt on Pointer Move
+      stage.addEventListener("pointermove", function(e) {
+        var rect = stage.getBoundingClientRect();
+        var nx = ((e.clientX - rect.left) / rect.width) - 0.5;
+        var ny = ((e.clientY - rect.top) / rect.height) - 0.5;
+        stage.style.transform = "rotateY(" + (nx * 10).toFixed(2) + "deg) rotateX(" + (-ny * 8).toFixed(2) + "deg)";
+      });
+      stage.addEventListener("pointerleave", function() {
+        stage.style.transform = "rotateY(0deg) rotateX(0deg)";
+      });
+
+      // Slap a Custom Vinyl Sticker onto the 3D Storefront
+      function slapStickerAt(xPct, yPct) {
+        var text = (input.value || "Best cortado on the block").trim().slice(0, 52);
+        if (!text) return;
+        if (userStickerEl && userStickerEl.parentNode) {
+          userStickerEl.parentNode.removeChild(userStickerEl);
+        }
+        var el = document.createElement("div");
+        el.className = "vinyl-sticker is-user";
+        el.style.left = Math.max(24, Math.min(76, xPct)) + "%";
+        el.style.top = Math.max(26, Math.min(82, yPct)) + "%";
+        el.innerHTML =
+          '<svg width="20" height="20" viewBox="0 0 40 40" style="color:#1A8CFF;flex-shrink:0;"><use href="#post-note-mark" /></svg>' +
+          "<span></span>";
+        el.querySelector("span").textContent = text;
+        stage.appendChild(el);
+        userStickerEl = el;
+
+        if (navigator.vibrate) {
+          try { navigator.vibrate(22); } catch (_) {}
+        }
+        activeDraft = text;
+        hudHint.textContent = "Stuck! Tap anywhere to move";
+        draftPreviewText.textContent = '"' + text + '"';
+        draftBanner.classList.add("visible");
+        updateDeepLink();
+      }
+
+      stage.addEventListener("click", function(e) {
+        var rect = stage.getBoundingClientRect();
+        var xPct = ((e.clientX - rect.left) / rect.width) * 100;
+        var yPct = ((e.clientY - rect.top) / rect.height) * 100;
+        slapStickerAt(xPct, yPct);
+      });
+
+      slapBtn.addEventListener("click", function() {
+        slapStickerAt(52, 56);
+      });
+
+      document.querySelectorAll(".vibe-chip").forEach(function(chip) {
+        chip.addEventListener("click", function() {
+          document.querySelectorAll(".vibe-chip").forEach(function(c) { c.classList.remove("active"); });
+          chip.classList.add("active");
+          input.value = chip.getAttribute("data-caption") || "";
+          syncCharCount();
+          slapStickerAt(48 + (Math.random() * 12 - 6), 55 + (Math.random() * 10 - 5));
+        });
+      });
+
+      // Optional Web Speech API Voice Dictation Preview
+      var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        micBtn.style.display = "none";
+      } else {
+        var rec = null;
+        micBtn.addEventListener("click", function() {
+          if (rec) {
+            try { rec.stop(); } catch (_) {}
+            rec = null;
+            micBtn.classList.remove("listening");
+            return;
+          }
+          rec = new SpeechRec();
+          rec.lang = "en-US";
+          rec.interimResults = true;
+          micBtn.classList.add("listening");
+          rec.onresult = function(ev) {
+            var transcript = "";
+            for (var i = 0; i < ev.results.length; i++) {
+              transcript += ev.results[i][0].transcript;
+            }
+            var cleaned = transcript
+              .replace(/^(hey post[,\s]*|stick a note( here)?( saying| that says)?[,\s]*|drop a post[,\s]*)/i, "")
+              .trim()
+              .slice(0, 52);
+            if (cleaned) {
+              input.value = cleaned;
+              syncCharCount();
+            }
+          };
+          rec.onend = function() {
+            micBtn.classList.remove("listening");
+            rec = null;
+            if (input.value.trim()) slapStickerAt(50, 54);
+          };
+          rec.onerror = function() {
+            micBtn.classList.remove("listening");
+            rec = null;
+          };
+          rec.start();
+        });
+      }
+
+      // Format TTL / Permanence Label
+      function formatTtl(item) {
+        if (item.is_permanent) return { text: "📌 Forever", cls: "tag-forever" };
+        if (typeof item.hours_remaining === "number" && item.hours_remaining > 0 && item.hours_remaining <= 48) {
+          return { text: "⚡ Today · " + Math.max(1, Math.round(item.hours_remaining)) + "h left", cls: "tag-today" };
+        }
+        if (item.expires_at) {
+          var ms = new Date(item.expires_at).getTime() - Date.now();
+          if (ms > 0) {
+            var hrs = Math.max(1, Math.round(ms / 3600000));
+            if (hrs <= 48) return { text: "⚡ Today · " + hrs + "h left", cls: "tag-today" };
+          }
+        }
+        return { text: "📌 Forever", cls: "tag-forever" };
+      }
+
+      // Hydrate Specific Scanned Spot (?id=...)
+      if (spotId) {
+        fetch(API_BASE + "/posts/" + encodeURIComponent(spotId) + "/public")
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(post) {
+            if (!post || !post.caption) return;
+            var box = document.getElementById("featured-spot");
+            document.getElementById("featured-caption").textContent = post.caption;
+            document.getElementById("featured-type-label").textContent =
+              post.post_type === "balloon" ? "🎈 Sky Balloon at This Spot" : "🏷️ Building Sticker at This Spot";
+            var ttl = formatTtl(post);
+            document.getElementById("featured-ttl-label").textContent = ttl.text;
+            document.getElementById("featured-creator").textContent =
+              post.place_name ? ("Anchored at " + post.place_name) : (post.creator_name ? ("Left by " + post.creator_name) : "Anchored on this facade");
+            if (post.link_url) {
+              var linkEl = document.getElementById("featured-link");
+              linkEl.href = post.link_url;
+              linkEl.textContent = (post.cta_text || "Open Link") + " ↗";
+              linkEl.style.display = "inline-flex";
+            }
+            box.classList.add("visible");
+            input.value = post.caption.slice(0, 52);
+            syncCharCount();
+            slapStickerAt(50, 52);
+          })
+          .catch(function() {});
+      }
+
+      var FALLBACK_NOTES = [
+        { caption: "Hidden courtyard espresso window", post_type: "pin", is_permanent: true, distance_meters: 20 },
+        { caption: "Best sunset view from this corner", post_type: "pin", is_permanent: true, distance_meters: 50 },
+        { caption: "Run club meets here 7am Thursdays", post_type: "balloon", is_permanent: false, distance_meters: 90 }
+      ];
+
+      function renderFeed(items) {
+        feedGrid.innerHTML = "";
+        var list = (items && items.length) ? items : FALLBACK_NOTES;
+        list.slice(0, 5).forEach(function(item) {
+          var isBalloon = item.post_type === "balloon";
+          var ttl = formatTtl(item);
+          var card = document.createElement("div");
+          card.className = "feed-card";
+
+          var left = document.createElement("div");
+          left.className = "feed-left";
+          var iconColor = isBalloon ? "#FF9F1C" : (ttl.cls === "tag-today" ? "#0B1326" : "#1A8CFF");
+          left.innerHTML =
+            '<svg width="30" height="30" viewBox="0 0 40 40" style="color:' + iconColor + ';flex-shrink:0;"><use href="#post-note-mark" /></svg>' +
+            '<div style="min-width:0;"><div class="feed-caption"></div><div class="feed-sub"></div></div>';
+          left.querySelector(".feed-caption").textContent = item.caption || "Anchored spatial note";
+
+          var sub = left.querySelector(".feed-sub");
+          var typeTag = document.createElement("span");
+          typeTag.className = "tag-pill " + (isBalloon ? "tag-balloon" : ttl.cls);
+          typeTag.textContent = isBalloon ? "🎈 Sky Balloon" : "🏷️ Building Sticker";
+          sub.appendChild(typeTag);
+
+          var ttlTag = document.createElement("span");
+          ttlTag.className = "tag-pill " + ttl.cls;
+          ttlTag.textContent = ttl.text;
+          sub.appendChild(ttlTag);
+
+          if (item.place_name) {
+            var placeSpan = document.createElement("span");
+            placeSpan.textContent = "· " + item.place_name;
+            sub.appendChild(placeSpan);
+          }
+
+          var dist = document.createElement("div");
+          dist.className = "dist-badge";
+          var rawDist = typeof item.approx_distance_m === "number"
+            ? item.approx_distance_m
+            : (typeof item.distance_meters === "number" ? item.distance_meters : 40);
+          dist.textContent = rawDist < 1000 ? (Math.max(10, Math.round(rawDist)) + "m") : ((rawDist / 1000).toFixed(1) + "km");
+
+          card.appendChild(left);
+          card.appendChild(dist);
+          feedGrid.appendChild(card);
+        });
+      }
+
+      function loadNearby(lat, lng, label) {
+        activeCoords = { lat: lat, lng: lng };
+        updateDeepLink();
+        feedStatus.textContent = "Scanning " + label + "...";
+        fetch(API_BASE + "/posts/public-nearby?lat=" + encodeURIComponent(lat) + "&lng=" + encodeURIComponent(lng) + "&limit=5")
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(data) {
+            var posts = (data && Array.isArray(data.posts)) ? data.posts : (Array.isArray(data) ? data : []);
+            renderFeed(posts);
+            feedStatus.textContent = posts.length ? (posts.length + " live notes in " + label) : ("Sample notes · " + label);
+          })
+          .catch(function() {
+            renderFeed(FALLBACK_NOTES);
+            feedStatus.textContent = "Preview notes · " + label;
+          });
+      }
+
+      document.querySelectorAll(".loc-tab").forEach(function(tab) {
+        tab.addEventListener("click", function() {
+          var loc = tab.getAttribute("data-loc");
+          if (loc === "near") {
+            if (!navigator.geolocation) {
+              feedStatus.textContent = "Location unavailable in browser";
+              return;
+            }
+            feedStatus.textContent = "Locating...";
+            navigator.geolocation.getCurrentPosition(
+              function(pos) {
+                document.querySelectorAll(".loc-tab").forEach(function(t) { t.classList.remove("active"); });
+                tab.classList.add("active");
+                loadNearby(pos.coords.latitude, pos.coords.longitude, "your block");
+              },
+              function() {
+                feedStatus.textContent = "Allow location or browse NYC / LA";
+              },
+              { enableHighAccuracy: false, timeout: 6000 }
+            );
+            return;
+          }
+          document.querySelectorAll(".loc-tab").forEach(function(t) { t.classList.remove("active"); });
+          tab.classList.add("active");
+          loadNearby(parseFloat(tab.getAttribute("data-lat")), parseFloat(tab.getAttribute("data-lng")), tab.textContent.trim());
+        });
+      });
+
+      if (!isNaN(paramLat) && !isNaN(paramLng)) {
+        document.querySelectorAll(".loc-tab").forEach(function(t) { t.classList.remove("active"); });
+        loadNearby(paramLat, paramLng, "this spot");
+      } else {
+        loadNearby(33.9765, -118.4165, "LA · Runway Playa Vista");
+      }
+    })();
+  </script>
 </body>
 </html>

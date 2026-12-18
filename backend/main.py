@@ -1,14 +1,30 @@
-from fastapi import FastAPI, HTTPException, Header
-from models.post import PostCreate, PostResponse, PostUpdate
-from services.ai_service import analyze_post_content
+from fastapi import FastAPI, HTTPException, Header, Query
+from fastapi.middleware.cors import CORSMiddleware
+from models.post import (
+    ArTelemetryLogRequest,
+    PostCreate,
+    PostResponse,
+    PostUpdate,
+    PublicPostPreview,
+    VoiceParseRequest,
+    VoiceParseResponse,
+)
+from services.ai_service import analyze_post_content, parse_voice_post_intent
 from services.db_service import (
+    admin_delete_post,
+    admin_unflag_post,
     create_post,
-    get_existing_post_if_owned,
-    get_nearby_posts,
-    increment_views,
-    update_post,
     delete_post,
     delete_user_posts,
+    get_admin_overview,
+    get_existing_post_if_owned,
+    get_nearby_posts,
+    get_public_nearby_previews,
+    get_public_post_preview,
+    increment_views,
+    is_user_admin,
+    record_ar_telemetry_log,
+    update_post,
 )
 import firebase_admin
 from firebase_admin import auth as firebase_auth, firestore as fb_firestore
@@ -22,6 +38,21 @@ if not firebase_admin._apps:
     firebase_admin.initialize_app()
 
 app = FastAPI(title="Post AR MVP Backend")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://get-post.co",
+        "https://www.get-post.co",
+        "https://dbomar-post-mvp.web.app",
+        "https://dbomar-post-mvp.firebaseapp.com",
+        "http://localhost:5000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5000",
+    ],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
 
 # ── Per-UID In-Memory Rate Limiter ─────────────────────────────────────────────
 MAX_POSTS_PER_HOUR = 20
@@ -41,7 +72,7 @@ def _check_rate_limit(uid: str) -> bool:
         return True
 
 
-# ── Auth helper ────────────────────────────────────────────────────────────────
+# ── Auth helpers ───────────────────────────────────────────────────────────────
 def _verify_token(authorization: str | None) -> str:
     """Verifies a Firebase Bearer token and returns the caller UID."""
     if not authorization or not authorization.startswith("Bearer "):
@@ -54,11 +85,69 @@ def _verify_token(authorization: str | None) -> str:
         raise HTTPException(status_code=401, detail="Invalid or expired Firebase ID token")
 
 
+def _try_verify_optional_token(authorization: str | None) -> str | None:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    try:
+        decoded = firebase_auth.verify_id_token(authorization.split(" ", 1)[1])
+        return decoded.get("uid")
+    except Exception:
+        return None
+
+
+def _require_admin(authorization: str | None) -> str:
+    uid = _verify_token(authorization)
+    if not is_user_admin(uid):
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return uid
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 @app.get("/")
 def read_root():
     return {"status": "ok", "service": "post-mvp-backend"}
+
+
+@app.post("/posts/parse-voice", response_model=VoiceParseResponse)
+def api_parse_voice(payload: VoiceParseRequest, authorization: str = Header(None)):
+    """
+    Distills natural spoken dictation (from phone mic, smartglasses, or watch)
+    into crisp 2-line sticker copy plus inferred post_type and lifespan.
+    """
+    _verify_token(authorization)
+    result = parse_voice_post_intent(
+        transcript=payload.transcript[:600],
+        place_name=payload.place_name,
+        place_category=payload.place_category,
+        default_surface=payload.default_surface,
+        is_signed_in=payload.is_signed_in,
+    )
+    if not result.get("is_safe", True):
+        raise HTTPException(status_code=422, detail="Spoken note did not pass safety review.")
+    return result
+
+
+@app.get("/posts/public-nearby", response_model=list[PublicPostPreview])
+def api_get_public_nearby(
+    lat: float = Query(...),
+    lng: float = Query(...),
+    limit: int = Query(default=8, ge=1, le=16),
+):
+    """Sanitized public nearby post previews for the get-post.co/scan Web Companion."""
+    try:
+        return get_public_nearby_previews(lat=lat, lng=lng, limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/posts/{post_id}/public", response_model=PublicPostPreview)
+def api_get_public_post(post_id: str):
+    """Sanitized public single-post preview for contextual QR codes (?id=<post_id>)."""
+    preview = get_public_post_preview(post_id)
+    if preview is None:
+        raise HTTPException(status_code=404, detail="Post not found or expired")
+    return preview
 
 
 @app.post("/posts", response_model=PostResponse)
@@ -67,7 +156,6 @@ def api_create_post(post: PostCreate, authorization: str = Header(None)):
     Create a post. Requires Firebase auth token.
     Supports idempotent retries via client_post_id so flaky cellular handoffs
     never duplicate posts or fail on retry.
-    Content is screened by Gemini 3 Flash (MINIMAL thinking) before storage.
     """
     uid = _verify_token(authorization)
 
@@ -135,8 +223,8 @@ def api_update_post(
     authorization: str = Header(None),
 ):
     """
-    Authenticated update for post caption, TTL/permanence, or anonymous-to-signed-in claim.
-    Re-runs Gemini safety screening whenever caption text is modified.
+    Authenticated update for post caption, TTL/permanence, post_type, action_url,
+    or anonymous-to-signed-in claim. Re-runs safety screening whenever caption changes.
     """
     caller_uid = _verify_token(authorization)
 
@@ -161,6 +249,10 @@ def api_update_post(
         updates["expires_at"] = payload.expires_at
     if payload.action_url is not None:
         updates["action_url"] = payload.action_url
+    if payload.post_type is not None:
+        updates["post_type"] = payload.post_type
+    if payload.altitude is not None:
+        updates["altitude"] = payload.altitude
 
     updated = update_post(
         post_id=post_id,
@@ -185,12 +277,7 @@ def api_view_post(post_id: str):
 
 @app.post("/posts/{post_id}/report")
 def api_report_post(post_id: str, authorization: str = Header(None)):
-    """
-    User-flagged report. Requires Firebase auth.
-    Gemini re-analyzes the post content:
-      - Confirmed unsafe → post auto-deleted, report status = 'auto_removed'
-      - Ambiguous        → report filed for manual review, status = 'pending'
-    """
+    """User-flagged report. Requires Firebase auth."""
     reporter_uid = _verify_token(authorization)
 
     db = fb_firestore.client()
@@ -242,6 +329,43 @@ def api_delete_my_posts(authorization: str = Header(None)):
     caller_uid = _verify_token(authorization)
     deleted_count = delete_user_posts(caller_uid=caller_uid)
     return {"status": "deleted", "count": deleted_count}
+
+
+@app.post("/telemetry/ar-log")
+def api_record_ar_log(payload: ArTelemetryLogRequest, authorization: str = Header(None)):
+    """Logs client ARCore/ARKit/voice startup errors into Firestore `ar_logs`."""
+    caller_uid = _try_verify_optional_token(authorization)
+    try:
+        log_id = record_ar_telemetry_log(
+            payload.model_dump() if hasattr(payload, "model_dump") else payload.dict(),
+            caller_uid=caller_uid,
+        )
+        return {"status": "logged", "id": log_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/admin/overview")
+def api_admin_overview(authorization: str = Header(None)):
+    """RBAC admin console overview (users, flagged posts, and AR telemetry logs)."""
+    _require_admin(authorization)
+    return get_admin_overview()
+
+
+@app.post("/admin/posts/{post_id}/unflag")
+def api_admin_unflag_post(post_id: str, authorization: str = Header(None)):
+    _require_admin(authorization)
+    if not admin_unflag_post(post_id):
+        raise HTTPException(status_code=404, detail="Post not found")
+    return {"status": "unflagged"}
+
+
+@app.delete("/admin/posts/{post_id}")
+def api_admin_delete_post(post_id: str, authorization: str = Header(None)):
+    _require_admin(authorization)
+    if not admin_delete_post(post_id):
+        raise HTTPException(status_code=404, detail="Post not found")
+    return {"status": "deleted"}
 
 
 if __name__ == "__main__":

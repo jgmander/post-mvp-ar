@@ -76,6 +76,9 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
     private var latestCenterTarget: HashMap<String, Any>? = null
     private var frameCounter: Int = 0
     private val labelNodeMeta = HashMap<String, MutableList<Pair<Node, Float>>>()
+    private var cameraRetryCount: Int = 0
+    private var cameraPermPrompted: Boolean = false
+    private var isDisposed: Boolean = false
 
     //AUGMENTEDFACE
     private var faceRegionsRenderable: ModelRenderable? = null
@@ -1384,7 +1387,28 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
         return arSceneView ?: View(activity)
     }
 
+    private fun reportArError(stage: String, code: String, message: String, recoverable: Boolean = true) {
+        debugLog("AR_ERROR [$stage/$code]: $message")
+        try {
+            activity.runOnUiThread {
+                if (!isDisposed) {
+                    methodChannel.invokeMethod(
+                        "onArError",
+                        mapOf(
+                            "stage" to stage,
+                            "code" to code,
+                            "message" to message,
+                            "recoverable" to recoverable
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun dispose() {
+        isDisposed = true
         if (this::activityLifecycleCallbacks.isInitialized) {
             try {
                 activity.application.unregisterActivityLifecycleCallbacks(this.activityLifecycleCallbacks)
@@ -1400,25 +1424,37 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
     fun onResume() {
         debugLog("onResume()")
 
-        if (arSceneView == null) {
-            debugLog("AUDIT: arSceneView is null inside onResume, returning early.")
+        if (isDisposed || arSceneView == null) {
+            debugLog("AUDIT: arSceneView is null or disposed inside onResume, returning early.")
             return
         }
 
-        // request camera permission if not already requested
+        // Wait cleanly for runtime CAMERA permission without prematurely flipping mUserRequestedInstall
         if (!ArCoreUtils.hasCameraPermission(activity)) {
-            debugLog("AUDIT: hasCameraPermission returned false. Bypassing check for Flutter release build.")
-            // ArCoreUtils.requestCameraPermission(activity, RC_PERMISSIONS)
+            debugLog("AUDIT: hasCameraPermission returned false; requesting runtime permission.")
+            if (!cameraPermPrompted) {
+                cameraPermPrompted = true
+                ArCoreUtils.requestCameraPermission(activity, RC_PERMISSIONS)
+            } else {
+                reportArError(
+                    stage = "permission",
+                    code = "CAMERA_PERMISSION_DENIED",
+                    message = "Camera access is needed to view and stick 3D notes in AR.",
+                    recoverable = true
+                )
+            }
+            return
         }
 
         if (arSceneView?.session == null) {
             debugLog("session is null")
             try {
+                val hadCameraPerm = ArCoreUtils.hasCameraPermission(activity)
                 val session = ArCoreUtils.createArSession(activity, mUserRequestedInstall, isAugmentedFaces)
                 if (session == null) {
-                    // Ensures next invocation of requestInstall() will either return
-                    // INSTALLED or throw an exception.
-                    mUserRequestedInstall = false
+                    if (hadCameraPerm) {
+                        mUserRequestedInstall = false
+                    }
                     return
                 } else {
                     val config = Config(session)
@@ -1426,26 +1462,56 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
                         config.augmentedFaceMode = Config.AugmentedFaceMode.MESH3D
                     }
                     config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-                    config.focusMode = Config.FocusMode.AUTO;
-                    config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL;
+                    config.focusMode = Config.FocusMode.AUTO
+                    config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                     try {
-                        debugLog("AUDIT: Attempting to forcibly enable Geospatial Mode.")
+                        debugLog("AUDIT: Attempting to enable Geospatial + Streetscape Mode.")
                         config.geospatialMode = Config.GeospatialMode.ENABLED
                         config.streetscapeGeometryMode = Config.StreetscapeGeometryMode.ENABLED
-                        debugLog("AUDIT: Enabled Geospatial and StreetscapeGeometry successfully.")
-                    } catch (e: Exception) {
-                        debugLog("AUDIT: GeospatialMode CRASH: " + e.localizedMessage)
+                        session.configure(config)
+                        debugLog("AUDIT: Configured Geospatial and StreetscapeGeometry successfully.")
+                    } catch (geoErr: Throwable) {
+                        debugLog("AUDIT: Geospatial session.configure failed (${geoErr.javaClass.simpleName}): ${geoErr.localizedMessage}")
+                        reportArError(
+                            stage = "geospatial_configure",
+                            code = geoErr.javaClass.simpleName,
+                            message = geoErr.localizedMessage ?: "Geospatial configuration fallback triggered.",
+                            recoverable = true
+                        )
+                        // Fall back to base plane-tracking AR config rather than crashing the Activity
+                        val fallbackConfig = Config(session).apply {
+                            updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+                            focusMode = Config.FocusMode.AUTO
+                            planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
+                        }
+                        session.configure(fallbackConfig)
                     }
-                    session.configure(config)
                     arSceneView?.setupSession(session)
                 }
             } catch (ex: UnavailableUserDeclinedInstallationException) {
-                // Display an appropriate message to the user zand return gracefully.
-                Toast.makeText(activity, "TODO: handle exception " + ex.localizedMessage, Toast.LENGTH_LONG)
-                        .show();
+                reportArError(
+                    stage = "arcore_install",
+                    code = "USER_DECLINED_ARCORE",
+                    message = ex.localizedMessage ?: "Google Play Services for AR is required.",
+                    recoverable = false
+                )
                 return
             } catch (e: UnavailableException) {
                 ArCoreUtils.handleSessionException(activity, e)
+                reportArError(
+                    stage = "session_create",
+                    code = e.javaClass.simpleName,
+                    message = e.localizedMessage ?: "ARCore session unavailable on this device.",
+                    recoverable = false
+                )
+                return
+            } catch (t: Throwable) {
+                reportArError(
+                    stage = "session_setup",
+                    code = t.javaClass.simpleName,
+                    message = t.localizedMessage ?: "Unexpected AR startup error.",
+                    recoverable = true
+                )
                 return
             }
         }
@@ -1453,14 +1519,36 @@ class ArCoreView(val activity: Activity, context: Context, messenger: BinaryMess
         try {
             arSceneView?.resume()
             arSceneView?.scene?.camera?.farClipPlane = 500.0f
+            cameraRetryCount = 0
         } catch (ex: CameraNotAvailableException) {
-            ArCoreUtils.displayError(activity, "Unable to get camera", ex)
-            activity.finish()
+            if (cameraRetryCount < 2 && !isDisposed) {
+                cameraRetryCount += 1
+                debugLog("CameraNotAvailableException on resume; retry #$cameraRetryCount in 650ms")
+                Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (!isDisposed) {
+                        onResume()
+                    }
+                }, 650)
+                return
+            }
+            reportArError(
+                stage = "camera_resume",
+                code = "CAMERA_NOT_AVAILABLE",
+                message = ex.localizedMessage ?: "Camera temporarily busy. Tap Retry to reopen AR.",
+                recoverable = true
+            )
+            return
+        } catch (t: Throwable) {
+            reportArError(
+                stage = "scene_resume",
+                code = t.javaClass.simpleName,
+                message = t.localizedMessage ?: "Could not resume AR camera view.",
+                recoverable = true
+            )
             return
         }
 
         if (arSceneView?.session != null) {
-            //arSceneView!!.planeRenderer.isVisible = false
             debugLog("Searching for surfaces")
         }
     }

@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Post Spatial — Leave Your Mark on the Real World</title>
-  <meta name="description" content="Drop AR notes onto real buildings. Post uses Google's Visual Positioning System to anchor your messages to exact GPS coordinates — discovered by anyone walking by." />
-  <meta property="og:title" content="Post Spatial — Leave Your Mark on the Real World" />
-  <meta property="og:description" content="Drop AR notes onto real buildings. Discovered by anyone walking by." />
+  <title>Post Spatial | Leave Your Mark on the Real World</title>
+  <meta name="description" content="Stick 3D notes onto real buildings by voice or tap. Post uses Google Visual Positioning to anchor messages to exact facades, discovered by anyone walking by." />
+  <meta property="og:title" content="Post Spatial | Leave Your Mark on the Real World" />
+  <meta property="og:description" content="Stick 3D notes onto real buildings. Discovered by anyone walking by." />
   <meta property="og:image" content="https://dbomar-post-mvp.web.app/assets/og-image.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="assets/post_icon.png" />
@@ -20,15 +20,17 @@
 <!-- ── Nav ── -->
 <nav>
   <a href="/" class="nav-logo">
-    <div class="nav-logo-dot">
-      <img src="assets/post_icon.png" alt="Post Spatial Logo" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" />
-    </div>
+    <svg width="32" height="32" viewBox="0 0 40 40" style="color:#1A8CFF;filter:drop-shadow(0 0 8px rgba(26,140,255,0.45));">
+      <path d="M11.2 3.2 H26.4 L34.8 11.6 V26.2 Q34.8 31.2 29.8 31.2 H24.0 L20.0 37.6 L16.0 31.2 H10.2 Q5.2 31.2 5.2 26.2 V8.2 Q5.2 3.2 10.2 3.2 Z" fill="currentColor" stroke="#FFFFFF" stroke-width="2.3" stroke-linejoin="round" />
+      <path d="M26.4 3.2 V9.8 Q26.4 11.6 28.2 11.6 H34.8 Z" fill="#FFFFFF" fill-opacity="0.92" />
+      <path d="M14.5 25.2 V10.8 H19.2 A3.8 3.8 0 0 1 19.2 18.4 H14.5" fill="none" stroke="#FFFFFF" stroke-width="4.1" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
     <span class="nav-logo-text">Post Spatial</span>
   </a>
   <div class="nav-links">
     <a href="#features">Features</a>
     <a href="#how">How it works</a>
-    <a href="#tech">Technology</a>
+    <a href="/scan">Live Spot Preview</a>
     <a href="support.html">Support</a>
   </div>
   <a href="#cta" class="nav-cta">Download</a>
@@ -46,8 +48,8 @@
           Leave your mark<br />on the <span class="gradient-text">real world</span>
         </h1>
         <p class="hero-desc">
-          Post locks your notes to exact GPS coordinates using ARCore Geospatial.
-          Drop a message on any building — anyone walking by can discover it in AR.
+          Post anchors 3D vinyl Building Stickers and Sky Balloons to real architecture using ARCore Geospatial.
+          Speak or tap to stick a message on any building so anyone walking by can discover it in AR.
         </p>
         <div class="hero-actions">
           <a href="https://apps.apple.com/app/post-spatial/id6760303644" id="hero-ios-btn" class="btn-store">
@@ -82,11 +84,18 @@
         <div class="phone-frame">
           <div class="phone-notch"></div>
           <div class="phone-screen">
-            <div class="phone-ar-text">VPS Locked</div>
-            <div class="phone-pin"></div>
-            <div class="phone-card">"Best coffee in the city →"<br /><span style="color:#00e5ff;font-size:0.7rem;">📍 42m away</span></div>
+            <div class="phone-ar-text">3D Facade Locked</div>
+            <div class="phone-sticker">
+              <svg width="26" height="26" viewBox="0 0 40 40" style="color:#1A8CFF;flex-shrink:0;">
+                <path d="M11.2 3.2 H26.4 L34.8 11.6 V26.2 Q34.8 31.2 29.8 31.2 H24.0 L20.0 37.6 L16.0 31.2 H10.2 Q5.2 31.2 5.2 26.2 V8.2 Q5.2 3.2 10.2 3.2 Z" fill="currentColor" stroke="#FFFFFF" stroke-width="2.3" stroke-linejoin="round" />
+                <path d="M26.4 3.2 V9.8 Q26.4 11.6 28.2 11.6 H34.8 Z" fill="#FFFFFF" fill-opacity="0.92" />
+                <path d="M14.5 25.2 V10.8 H19.2 A3.8 3.8 0 0 1 19.2 18.4 H14.5" fill="none" stroke="#FFFFFF" stroke-width="4.1" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Best cortado in the city</span>
+            </div>
+            <div class="phone-card">🎙️ Hands-free voice &amp; wearables<br /><span style="color:#4da6ff;font-size:0.72rem;font-weight:700;">🏷️ Forever Building Sticker</span></div>
           </div>
-          <div class="phone-accuracy">8.7m accuracy</div>
+          <div class="phone-accuracy">1.8m VPS lock</div>
         </div>
       </div>
     </div>
@@ -98,38 +107,38 @@
   <div class="container">
     <div class="features-header">
       <h2>Not just AR.<br /><span class="gradient-text">Spatial computing.</span></h2>
-      <p>Every post is anchored to real-world GPS coordinates and altitude — persistent across sessions and devices.</p>
+      <p>Every post is anchored to real-world building facades and terrain altitude, persistent across sessions and devices.</p>
     </div>
     <div class="features-grid">
       <div class="feature-card">
         <div class="feature-icon">📍</div>
         <h3>Sub-meter positioning</h3>
-        <p>Google's Visual Positioning System reads building features from Street View data to anchor your posts within meters — not just city blocks.</p>
+        <p>Google's Visual Positioning System reads building features from Street View data to anchor your posts within meters rather than city blocks.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">🏢</div>
-        <h3>Building-aware anchoring</h3>
-        <p>StreetscapeGeometry maps the 3D structure of buildings around you. Your pin snaps to surfaces, not just floating in space.</p>
+        <h3>3D vinyl building stickers</h3>
+        <p>StreetscapeGeometry maps the 3D structure of buildings around you so die-cut Building Stickers sit flush against real walls.</p>
       </div>
       <div class="feature-card">
-        <div class="feature-icon">♾️</div>
-        <h3>Persistent anchors</h3>
-        <p>Close the app and come back tomorrow. Your posts are still there, exactly where you left them, visible to everyone nearby.</p>
+        <div class="feature-icon">🎙️</div>
+        <h3>Hands-free voice &amp; wearables</h3>
+        <p>Tap the AR mic shutter or speak through AirPods, smartwatches, or smart glasses to turn natural speech into an anchored 3D note.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">🗺️</div>
-        <h3>Live map view</h3>
-        <p>See every post within 1km on a map. Tap any pin to preview the message before you walk over to view it in AR.</p>
+        <h3>Live map &amp; Spot QR codes</h3>
+        <p>Browse nearby notes on a 3D map and generate scannable Spot QR stickers that preview your wall note right in the browser.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">⚡</div>
-        <h3>Context-aware messages</h3>
-        <p>Quick post suggestions adapt to the place category — coffee shops, parks, transit hubs. Drop in seconds.</p>
+        <h3>Today pop-ups or Forever gems</h3>
+        <p>Float 24-hour Sky Balloons for parking spots, tailgates, and live events, or anchor permanent neighborhood recommendations.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">🔒</div>
         <h3>Privacy first</h3>
-        <p>Camera data never leaves your device. No selling data. No surveillance. Just the posts you choose to share.</p>
+        <p>Camera frames never leave your device. No selling data. No surveillance. Just the spatial notes you choose to share.</p>
       </div>
     </div>
   </div>
@@ -146,14 +155,14 @@
         <div class="step-num">1</div>
         <div>
           <h3>Step outside and point your phone</h3>
-          <p>Open Post and point your camera at any building. The VPS accuracy badge turns cyan once the system locks on — usually 2–5 seconds outdoors.</p>
+          <p>Open Post and aim your camera across nearby building facades. Visual Positioning locks onto real architecture outdoors in 2 to 5 seconds.</p>
         </div>
       </div>
       <div class="step">
         <div class="step-num">2</div>
         <div>
-          <h3>Hold to charge, release to drop</h3>
-          <p>A reticle snaps to the building surface. Long-press to charge your pin. Release and type your message. It's anchored to that exact spot in the world.</p>
+          <h3>Speak or tap to stick your note</h3>
+          <p>Tap the mic shutter for hands-free voice dictation or type a quick note. Smart defaults handle format and lifespan automatically.</p>
         </div>
       </div>
       <div class="step">
@@ -200,7 +209,7 @@
         <div>
           <span class="tech-badge">Firebase + Cloud Run</span>
           <h3 style="margin:12px 0 8px;">Production Backend</h3>
-          <p style="font-size:0.9rem;">Every post is written through an authenticated backend API — never directly to the database. Built to scale from day one.</p>
+          <p style="font-size:0.9rem;">Every post is written through an authenticated backend API rather than directly to the database. Built to scale from day one.</p>
         </div>
       </div>
     </div>

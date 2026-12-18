@@ -1,3 +1,4 @@
+import math
 import os
 import re
 from services import geohash_util as geohash
@@ -19,10 +20,12 @@ except Exception as e:
     db = None
 
 COLLECTION_NAME = "posts"
+AR_LOGS_COLLECTION = "ar_logs"
+USERS_COLLECTION = "users"
 
 # GeoHash precision levels:
-#   precision=5 → ~4.9km x 4.9km cell (good for neighborhood queries)
-#   precision=7 → ~153m x 153m cell (good for precise post placement)
+#   precision=5 -> ~4.9km x 4.9km cell (good for neighborhood queries)
+#   precision=7 -> ~153m x 153m cell (good for precise post placement)
 GEOHASH_STORE_PRECISION = 7   # Written on each post document
 GEOHASH_QUERY_PRECISION = 5   # Used to build the 9-tile bounding box
 
@@ -30,6 +33,11 @@ GEOHASH_QUERY_PRECISION = 5   # Used to build the 9-tile bounding box
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+        except ValueError:
+            return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
@@ -38,18 +46,67 @@ def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
 def _is_post_active(post: dict, now_utc: datetime) -> bool:
     if post.get("is_permanent") is True:
         return True
-    exp = post.get("expires_at")
+    exp = _ensure_utc(post.get("expires_at"))
     if exp is None:
         return True
-    if isinstance(exp, datetime):
-        return _ensure_utc(exp) > now_utc
-    if isinstance(exp, str):
+    if exp.year >= 2090:
+        return True
+    return exp > now_utc
+
+
+def _hours_remaining(post: dict, now_utc: datetime) -> Optional[int]:
+    if post.get("is_permanent") is True:
+        return None
+    exp = _ensure_utc(post.get("expires_at"))
+    if exp is None or exp.year >= 2090:
+        return None
+    delta_hours = (exp - now_utc).total_seconds() / 3600.0
+    if delta_hours <= 0:
+        return 0
+    return max(1, int(math.ceil(delta_hours)))
+
+
+def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
+    r = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    dist = 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+    return int(round(dist / 10.0) * 10)
+
+
+def _sanitize_public_preview(post: dict, now_utc: datetime, ref_lat: Optional[float] = None, ref_lng: Optional[float] = None) -> dict:
+    is_perm = bool(post.get("is_permanent"))
+    exp = _ensure_utc(post.get("expires_at"))
+    if exp is not None and exp.year >= 2090:
+        is_perm = True
+
+    approx_dist = None
+    if ref_lat is not None and ref_lng is not None:
         try:
-            parsed = datetime.fromisoformat(exp.replace("Z", "+00:00"))
-            return _ensure_utc(parsed) > now_utc
-        except ValueError:
-            return True
-    return True
+            approx_dist = _haversine_meters(
+                ref_lat,
+                ref_lng,
+                float(post.get("latitude", 0.0)),
+                float(post.get("longitude", 0.0)),
+            )
+        except Exception:
+            approx_dist = None
+
+    return {
+        "id": post.get("id", ""),
+        "caption": post.get("caption") or post.get("message_content") or "",
+        "place_name": post.get("place_name"),
+        "place_category": post.get("place_category"),
+        "post_type": post.get("post_type") or "pin",
+        "anchor_surface": post.get("anchor_surface"),
+        "is_permanent": is_perm,
+        "hours_remaining": None if is_perm else _hours_remaining(post, now_utc),
+        "approx_distance_m": approx_dist,
+        "cta_text": post.get("cta_text"),
+    }
 
 
 def get_existing_post_if_owned(client_post_id: Optional[str], caller_uid: str) -> Optional[dict]:
@@ -161,6 +218,40 @@ def get_nearby_posts(
     return results
 
 
+def get_public_post_preview(post_id: str) -> Optional[dict]:
+    """Returns a privacy-sanitized public preview for a single post on get-post.co/scan."""
+    if not db or not post_id or not _SAFE_DOC_ID_RE.match(post_id):
+        return None
+    snap = db.collection(COLLECTION_NAME).document(post_id).get()
+    if not snap.exists:
+        return None
+    data = snap.to_dict()
+    data["id"] = snap.id
+    now_utc = datetime.now(timezone.utc)
+    if data.get("is_flagged") is True or data.get("is_safe") is False:
+        return None
+    if not _is_post_active(data, now_utc):
+        return None
+    return _sanitize_public_preview(data, now_utc)
+
+
+def get_public_nearby_previews(lat: float, lng: float, limit: int = 8) -> list:
+    """Returns up to `limit` sanitized active public post previews near (lat, lng)."""
+    posts = get_nearby_posts(lat=lat, lng=lng, radius_km=1.5, include_expired=False)
+    now_utc = datetime.now(timezone.utc)
+    previews = []
+    for p in posts:
+        if p.get("is_flagged") is True or p.get("is_safe") is False:
+            continue
+        caption = (p.get("caption") or p.get("message_content") or "").strip()
+        if not caption:
+            continue
+        previews.append(_sanitize_public_preview(p, now_utc, ref_lat=lat, ref_lng=lng))
+
+    previews.sort(key=lambda item: item.get("approx_distance_m") if item.get("approx_distance_m") is not None else 999999)
+    return previews[: max(1, min(limit, 16))]
+
+
 def increment_views(post_id: str) -> bool:
     if not db:
         return False
@@ -179,9 +270,9 @@ def update_post(
     Updates a post if owned by caller_uid (or recently created by claim_from_uid
     when upgrading an anonymous session to an existing Google/Apple account).
     Returns:
-      None  — post not found
-      False — caller does not own the post
-      dict  — updated post dictionary
+      None  - post not found
+      False - caller does not own the post
+      dict  - updated post dictionary
     """
     if not db:
         raise Exception("Firestore client not initialized")
@@ -200,7 +291,7 @@ def update_post(
         owner_id == claim_from_uid or data.get("creator_id") == claim_from_uid
     ):
         created_at = _ensure_utc(data.get("created_at"))
-        if created_at and (datetime.now(timezone.utc) - created_at) <= timedelta(hours=2):
+        if created_at and (datetime.now(timezone.utc) - created_at) <= timedelta(hours=24):
             is_valid_claim = True
 
     if not is_owner and not is_valid_claim:
@@ -218,6 +309,17 @@ def update_post(
         patch["cta_action"] = updates["cta_action"]
     if "action_url" in updates and updates["action_url"] is not None:
         patch["action_url"] = updates["action_url"]
+
+    # RULE 1: Strictly terrain-relative altitude offsets in meters (never GPS altitude)
+    if "post_type" in updates and updates["post_type"] in ("pin", "balloon"):
+        new_type = updates["post_type"]
+        patch["post_type"] = new_type
+        if "altitude" in updates and updates["altitude"] is not None:
+            patch["altitude"] = max(0.0, min(float(updates["altitude"]), 30.0))
+        elif new_type == "balloon":
+            patch["altitude"] = 15.0
+        elif float(data.get("altitude", 1.35)) >= 10.0 or float(data.get("altitude", 1.35)) < 0.0:
+            patch["altitude"] = 1.35
 
     if updates.get("is_permanent") is True:
         patch["is_permanent"] = True
@@ -241,9 +343,9 @@ def delete_post(post_id: str, caller_uid: str):
     """
     Deletes a post if it exists and belongs to the caller.
     Returns:
-      None  — post not found
-      False — caller does not own the post
-      True  — deleted successfully
+      None  - post not found
+      False - caller does not own the post
+      True  - deleted successfully
     """
     if not db:
         raise Exception("Firestore client not initialized")
@@ -272,3 +374,115 @@ def delete_user_posts(caller_uid: str) -> int:
                 doc.reference.delete()
                 deleted_ids.add(doc.id)
     return len(deleted_ids)
+
+
+def record_ar_telemetry_log(payload: dict, caller_uid: Optional[str] = None) -> str:
+    """Stores a sanitized client AR/voice diagnostic event in Firestore `ar_logs`."""
+    if not db:
+        raise Exception("Firestore client not initialized")
+    doc_ref = db.collection(AR_LOGS_COLLECTION).document()
+    entry = {
+        "id": doc_ref.id,
+        "uid": caller_uid or "anonymous",
+        "platform": payload.get("platform", "unknown"),
+        "os_version": payload.get("os_version"),
+        "app_build": payload.get("app_build"),
+        "stage": payload.get("stage", "unknown"),
+        "code": payload.get("code", "UNKNOWN"),
+        "message": (payload.get("message") or "")[:500],
+        "recoverable": bool(payload.get("recoverable", True)),
+        "lat_bucket": round(float(payload["lat_bucket"]), 3) if payload.get("lat_bucket") is not None else None,
+        "lng_bucket": round(float(payload["lng_bucket"]), 3) if payload.get("lng_bucket") is not None else None,
+        "created_at": datetime.now(timezone.utc),
+    }
+    doc_ref.set(entry)
+    return doc_ref.id
+
+
+def is_user_admin(uid: str) -> bool:
+    if not db or not uid:
+        return False
+    snap = db.collection(USERS_COLLECTION).document(uid).get()
+    if not snap.exists:
+        return False
+    return (snap.to_dict() or {}).get("role") == "admin"
+
+
+def get_admin_overview() -> dict:
+    """Returns users, flagged posts, and recent AR telemetry logs for verified admins."""
+    if not db:
+        raise Exception("Firestore client not initialized")
+
+    users_out = []
+    for doc in db.collection(USERS_COLLECTION).limit(100).stream():
+        d = doc.to_dict() or {}
+        created = _ensure_utc(d.get("createdAt"))
+        users_out.append({
+            "uid": doc.id,
+            "email": d.get("email") or "",
+            "display_name": d.get("displayName") or "",
+            "role": d.get("role") or "user",
+            "tier": d.get("tier") or "free",
+            "created_at": created.isoformat() if created else None,
+        })
+
+    flagged_out = []
+    for doc in db.collection(COLLECTION_NAME).where(filter=FieldFilter("is_flagged", "==", True)).limit(50).stream():
+        d = doc.to_dict() or {}
+        created = _ensure_utc(d.get("created_at"))
+        flagged_out.append({
+            "id": doc.id,
+            "caption": d.get("caption") or d.get("message_content") or "",
+            "place_name": d.get("place_name") or "",
+            "owner_id": d.get("owner_id") or d.get("creator_id") or "",
+            "created_at": created.isoformat() if created else None,
+        })
+
+    logs_out = []
+    try:
+        for doc in (
+            db.collection(AR_LOGS_COLLECTION)
+            .order_by("created_at", direction=firestore.Query.DESCENDING)
+            .limit(30)
+            .stream()
+        ):
+            d = doc.to_dict() or {}
+            created = _ensure_utc(d.get("created_at"))
+            logs_out.append({
+                "id": doc.id,
+                "platform": d.get("platform") or "unknown",
+                "app_build": d.get("app_build") or "",
+                "stage": d.get("stage") or "",
+                "code": d.get("code") or "",
+                "message": d.get("message") or "",
+                "recoverable": bool(d.get("recoverable", True)),
+                "created_at": created.isoformat() if created else None,
+            })
+    except Exception as e:
+        print(f"AR logs query warning: {e}")
+
+    return {
+        "users": users_out,
+        "flagged_posts": flagged_out,
+        "ar_logs": logs_out,
+    }
+
+
+def admin_unflag_post(post_id: str) -> bool:
+    if not db:
+        return False
+    ref = db.collection(COLLECTION_NAME).document(post_id)
+    if not ref.get().exists:
+        return False
+    ref.update({"is_flagged": False})
+    return True
+
+
+def admin_delete_post(post_id: str) -> bool:
+    if not db:
+        return False
+    ref = db.collection(COLLECTION_NAME).document(post_id)
+    if not ref.get().exists:
+        return False
+    ref.delete()
+    return True

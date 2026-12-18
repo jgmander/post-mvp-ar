@@ -4,7 +4,6 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -12,12 +11,14 @@ import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../models/post.dart';
 import '../ui/ar_view.dart';
-import 'admin_dashboard.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/moderation_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/creator_profile_sheet.dart';
 import '../widgets/login_bottom_sheet.dart';
-import '../widgets/post_brand_mark.dart';
+import '../widgets/magical_post_composer.dart';
+import '../widgets/post_splash_overlay.dart';
+import '../widgets/spot_qr_sheet.dart';
 
 // ─── Brand Design Tokens ────────────────────────────────────────────────────
 class _PostColors {
@@ -32,59 +33,6 @@ class _PostColors {
   static const divider    = Color(0xFF252D3F);
 }
 
-// ─── Radar Arc Painter ───────────────────────────────────────────────────────
-class _RadarPainter extends CustomPainter {
-  final double sweep;
-  _RadarPainter(this.sweep);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final r  = size.width / 2;
-
-    // Outer ring
-    canvas.drawCircle(Offset(cx, cy), r,
-        Paint()..color = _PostColors.brand.withValues(alpha: 0.12)
-               ..style = PaintingStyle.stroke
-               ..strokeWidth = 1.0);
-    // Inner ring
-    canvas.drawCircle(Offset(cx, cy), r * 0.6,
-        Paint()..color = _PostColors.brand.withValues(alpha: 0.08)
-               ..style = PaintingStyle.stroke
-               ..strokeWidth = 1.0);
-    // Centre dot
-    canvas.drawCircle(Offset(cx, cy), 3,
-        Paint()..color = _PostColors.brand.withValues(alpha: 0.6));
-
-    // Sweep arc gradient
-    final sweepPaint = Paint()
-      ..shader = SweepGradient(
-        startAngle: sweep - 0.001,
-        endAngle:   sweep + math.pi * 0.75,
-        colors: [
-          _PostColors.brand.withValues(alpha: 0.0),
-          _PostColors.brand.withValues(alpha: 0.35),
-        ],
-        transform: GradientRotation(sweep),
-      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: r))
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(Offset(cx, cy), r, sweepPaint);
-
-    // Sweep leading line
-    canvas.drawLine(
-      Offset(cx, cy),
-      Offset(cx + r * math.cos(sweep), cy + r * math.sin(sweep)),
-      Paint()..color = _PostColors.brand.withValues(alpha: 0.7)
-             ..strokeWidth = 1.5
-             ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RadarPainter old) => old.sweep != sweep;
-}
-
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
 
@@ -96,6 +44,8 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
   final ApiService _apiService = ApiService();
   GoogleMapController? _mapController;
   final LatLng _initialPosition = const LatLng(40.7251, -73.7055);
+  double? _lastKnownLat;
+  double? _lastKnownLng;
   Set<Marker> _markers = {};
   bool _locationGranted = false;
   BitmapDescriptor? _cachedSingleMarker;
@@ -104,46 +54,16 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
   StreamSubscription<QuerySnapshot>? _postsSubscription;
 
   bool _isBooting = true;
-  Timer? _bootTimer;
-  int _bootTextIndex = 0;
-  final List<String> _bootTexts = [
-    "Initializing spatial grid...",
-    "Acquiring satellite lock...",
-    "Resolving architectural entities..."
-  ];
-  String _currentBootText = "Initializing spatial grid...";
-
-  late final AnimationController _radarCtrl;
-  late final AnimationController _bootTextCtrl;
-  late final Animation<double> _bootTextOpacity;
+  Timer? _bootCeilingTimer;
 
   @override
   void initState() {
     super.initState();
-
-    _radarCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat();
-
-    _bootTextCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 400),
-      value: 1.0,
-    );
-    _bootTextOpacity = CurvedAnimation(parent: _bootTextCtrl, curve: Curves.easeInOut);
-
-    _bootTimer = Timer.periodic(const Duration(milliseconds: 1600), (timer) {
-      if (!mounted) return;
-      _bootTextCtrl.reverse().then((_) {
-        if (mounted) {
-          setState(() {
-            _bootTextIndex = (_bootTextIndex + 1) % _bootTexts.length;
-            _currentBootText = _bootTexts[_bootTextIndex];
-          });
-          _bootTextCtrl.forward();
-        }
-      });
+    // Never block the user on a slow GPS cold-fix for more than 2.2s
+    _bootCeilingTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted && _isBooting) {
+        setState(() => _isBooting = false);
+      }
     });
     _requestPermissionsAndCenter();
   }
@@ -151,13 +71,23 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
   @override
   void dispose() {
     _postsSubscription?.cancel();
-    _bootTimer?.cancel();
-    _radarCtrl.dispose();
-    _bootTextCtrl.dispose();
+    _bootCeilingTimer?.cancel();
     super.dispose();
   }
 
   Future<void> _requestPermissionsAndCenter() async {
+    final bootStart = DateTime.now();
+    Future<void> dismissSplashAfterMinBeat() async {
+      final elapsed = DateTime.now().difference(bootStart);
+      const minBeat = Duration(milliseconds: 1450);
+      if (elapsed < minBeat) {
+        await Future.delayed(minBeat - elapsed);
+      }
+      if (mounted && _isBooting) {
+        setState(() => _isBooting = false);
+      }
+    }
+
     try {
       LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -165,44 +95,37 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
       }
       if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
         if (mounted) setState(() => _locationGranted = true);
-        
+
         Position? cached = await Geolocator.getLastKnownPosition();
         if (cached != null) {
+          _lastKnownLat = cached.latitude;
+          _lastKnownLng = cached.longitude;
           _animateToPosition(cached);
           _fetchProperties(cached.latitude, cached.longitude);
+          // Dismiss splash immediately after crisp brand beat while precise GPS refines in background
+          unawaited(dismissSplashAfterMinBeat());
         }
 
         Position precise = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
         );
+        _lastKnownLat = precise.latitude;
+        _lastKnownLng = precise.longitude;
         _animateToPosition(precise);
         _fetchProperties(precise.latitude, precise.longitude);
-        
-        if (mounted) {
-          setState(() {
-            _isBooting = false;
-            _bootTimer?.cancel();
-          });
-        }
+        await dismissSplashAfterMinBeat();
       } else {
-        // Fallback fetch if permission denied
+        _lastKnownLat = _initialPosition.latitude;
+        _lastKnownLng = _initialPosition.longitude;
         _fetchProperties(_initialPosition.latitude, _initialPosition.longitude);
-        if (mounted) {
-          setState(() {
-            _isBooting = false;
-            _bootTimer?.cancel();
-          });
-        }
+        await dismissSplashAfterMinBeat();
       }
     } catch (e) {
-      print("Location permission or fetch failed: $e");
-      _fetchProperties(_initialPosition.latitude, _initialPosition.longitude);
-      if (mounted) {
-        setState(() {
-          _isBooting = false;
-          _bootTimer?.cancel();
-        });
-      }
+      print('Location permission or fetch failed: $e');
+      _lastKnownLat ??= _initialPosition.latitude;
+      _lastKnownLng ??= _initialPosition.longitude;
+      _fetchProperties(_lastKnownLat!, _lastKnownLng!);
+      await dismissSplashAfterMinBeat();
     }
   }
 
@@ -676,6 +599,8 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                                       pageBuilder: (_, _, _) => ArView(
                                         initialTargetLat: p.latitude,
                                         initialTargetLng: p.longitude,
+                                        initialUserLat: _lastKnownLat,
+                                        initialUserLng: _lastKnownLng,
                                         initialTargetName: p.messageContent.trim().isNotEmpty
                                             ? p.messageContent.trim()
                                             : ((p.placeName != null &&
@@ -722,7 +647,10 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                                        final postId = p.id ?? '';
                                        if (postId.isEmpty) return;
                                        await ModerationService().hidePost(postId);
-                                       _fetchProperties(_initialPosition.latitude, _initialPosition.longitude);
+                                       _fetchProperties(
+                                         _lastKnownLat ?? _initialPosition.latitude,
+                                         _lastKnownLng ?? _initialPosition.longitude,
+                                       );
                                        if (context.mounted) {
                                          Navigator.pop(context);
                                          ScaffoldMessenger.of(context).showSnackBar(
@@ -734,24 +662,41 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                                      label: const Text('Hide',
                                        style: TextStyle(color: Color(0xFF4A607A), fontSize: 12)),
                                    ),
-                                   const SizedBox(width: 8),
+                                   const SizedBox(width: 4),
+                                   TextButton.icon(
+                                     onPressed: () {
+                                       Navigator.pop(context);
+                                       showSpotQrSheet(
+                                         this.context,
+                                         postId: p.id ?? '',
+                                         caption: p.messageContent,
+                                         placeName: p.placeName,
+                                         isLive24h: p.isLive24h,
+                                       );
+                                     },
+                                     icon: const Icon(Icons.qr_code_2_rounded,
+                                       size: 16, color: AppColors.accent),
+                                     label: const Text('QR',
+                                       style: TextStyle(color: AppColors.accent, fontSize: 12)),
+                                   ),
+                                   const SizedBox(width: 4),
                                    // ── Share ──────────────────────────
                                    TextButton.icon(
                                      onPressed: () {
                                        final caption = p.messageContent;
-                                       final lat = p.latitude;
-                                       final lng = p.longitude;
-                                       final mapsUrl = 'https://maps.google.com/?q=$lat,$lng';
+                                       final scanUrl = (p.id != null && p.id!.isNotEmpty)
+                                           ? 'https://get-post.co/scan?id=${p.id}'
+                                           : 'https://get-post.co/scan';
                                        SharePlus.instance.share(
                                          ShareParams(
-                                           text: '📍 Found on Post Spatial: "$caption"\n\n$mapsUrl\n\nSee it in AR: https://get-post.co/scan',
+                                           text: '📍 Found on Post Spatial: "$caption"\n\nSee it in AR: $scanUrl',
                                          ),
                                        );
                                      },
                                      icon: const Icon(Icons.share_outlined,
-                                       size: 16, color: Color(0xFF00E5FF)),
+                                       size: 16, color: AppColors.accent),
                                      label: const Text('Share',
-                                       style: TextStyle(color: Color(0xFF00E5FF), fontSize: 12)),
+                                       style: TextStyle(color: AppColors.accent, fontSize: 12)),
                                    ),
                                    const SizedBox(width: 8),
                                    TextButton.icon(
@@ -814,7 +759,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
 
   Future<void> _handleMapTap(LatLng coord) async {
     final user = AuthService().currentUser;
-    if (user != null && user.isAnonymous && AuthService().hasDroppedFreePost) {
+    if (user != null && user.isAnonymous && AuthService().hasReachedGuestLimit) {
       HapticFeedback.heavyImpact();
       _showLoginBottomSheet(context, isLimitReached: true);
       return;
@@ -822,13 +767,13 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
 
     try {
       String address = '${coord.latitude.toStringAsFixed(5)}, ${coord.longitude.toStringAsFixed(5)}';
-      
-      // Attempt semantic places resolution
+      String category = 'map';
+
       final placeDetails = await _apiService.getPlaceFromCoordinates(coord.latitude, coord.longitude);
       if (placeDetails != null && placeDetails['name'] != null && placeDetails['name']!.isNotEmpty) {
         address = placeDetails['name']!;
+        category = placeDetails['category'] ?? 'building';
       } else {
-        // Fallback to basic placemark if Places API fails
         List<Placemark> placemarks = await placemarkFromCoordinates(coord.latitude, coord.longitude);
         if (placemarks.isNotEmpty) {
           Placemark place = placemarks.first;
@@ -842,381 +787,94 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
           }
         }
       }
-      
-      HapticFeedback.vibrate();
-      _showCreationBottomSheet(coord, address);
+
+      HapticFeedback.selectionClick();
+      _showCreationBottomSheet(coord, address, placeCategory: category);
     } catch (e) {
-      print("Geocoding/Places failed: $e");
-      HapticFeedback.vibrate();
+      print('Geocoding/Places failed: $e');
+      HapticFeedback.selectionClick();
       _showCreationBottomSheet(coord, '${coord.latitude.toStringAsFixed(5)}, ${coord.longitude.toStringAsFixed(5)}');
     }
   }
 
-  void _showCreationBottomSheet(LatLng coord, String address) {
+  void _showCreationBottomSheet(LatLng coord, String address, {String placeCategory = 'building'}) {
     final currentUser = AuthService().currentUser;
     final bool isSignedIn = currentUser != null && !currentUser.isAnonymous;
-    bool isPermanent = isSignedIn;
-    String selectedPostType = 'pin';
     final String sheetClientPostId = ApiService.generateClientPostId();
-    bool isSaving = false;
-    bool isSaved = false;
-    Post? createdPost;
-    final messageController = TextEditingController();
-    final List<String> ideas = [
-      "Parked here",
-      "Tailgate spot",
-      "Must-order dish:",
-      "Ask for...",
-      "Hidden Gem",
-      "Insider tip:",
-      "Custom...",
-    ];
-    String? selectedIdea;
 
-    HapticFeedback.selectionClick();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (BuildContext sheetContext, StateSetter setModalState) {
-            final mediaQuery = MediaQuery.of(sheetContext);
-            final safeLeft = mediaQuery.padding.left;
-            final safeRight = mediaQuery.padding.right;
+      builder: (sheetCtx) {
+        return MagicalPostComposer(
+          initialPlaceName: address,
+          initialPlaceCategory: placeCategory,
+          anchorSurface: 'building',
+          lockSummary: '2D Map Spot',
+          isOpenSkyMode: false,
+          isSignedIn: isSignedIn,
+          startWithVoice: false,
+          onSubmit: (MagicalPostDraftResult draft) async {
+            try {
+              final effectivePermanent = isSignedIn && draft.isPermanent;
+              // RULE 1: Strictly terrain-relative altitude in meters!
+              final double postAltitude = draft.postType == 'balloon'
+                  ? AppSizes.balloonAltitude
+                  : AppSizes.eyeLevelPinAltitude;
 
-            return Container(
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-              ),
-              padding: EdgeInsets.only(
-                bottom: mediaQuery.viewInsets.bottom + 24,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                  // Drag handle
-                  Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(top: 12, bottom: 14),
-                      width: 40, height: 4,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFDDE3EE),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  // Content with Safe-Area Horizontal Padding (prevents iPhone Duo Dynamic Island overlap)
-                  Padding(
-                    padding: EdgeInsets.only(
-                      left: 24 + safeLeft,
-                      right: 24 + safeRight,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Header row with signature Post Folded-Note 'P' mark
-                        const Row(
-                          children: [
-                            PostBrandMark(size: 38),
-                            SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Drop a Post',
-                                  style: TextStyle(color: Color(0xFF0D1220), fontSize: 18, fontWeight: FontWeight.w700)),
-                                Text('Location acquired',
-                                  style: TextStyle(color: Color(0xFF6B7A99), fontSize: 12)),
-                              ],
-                            ),
-                          ],
-                        ),
-                  const SizedBox(height: 16),
-                  // Address chip
-                  if (address.isNotEmpty && address != 'Unknown Location')
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF4F6FB),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFDDE3EE)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.place_rounded, color: Color(0xFF4F8EF7), size: 16),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(address,
-                            style: const TextStyle(color: Color(0xFF4A5568), fontSize: 13))),
-                        ],
-                      ),
-                    )
-                  else
-                    const SizedBox.shrink(),
-                  // Post Reason Dropdown
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedIdea,
-                    decoration: InputDecoration(
-                      hintText: 'Select an idea...',
-                      hintStyle: const TextStyle(color: Color(0xFF9CA8C0), fontSize: 14, fontWeight: FontWeight.w700),
-                      filled: true,
-                      fillColor: const Color(0xFFF4F6FB),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFDDE3EE)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFDDE3EE)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF4F8EF7), width: 1.5),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    ),
-                    dropdownColor: Colors.white,
-                    style: const TextStyle(color: Color(0xFF0D1220), fontSize: 16, fontWeight: FontWeight.w800),
-                    icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF4F8EF7)),
-                    items: ideas.map((msg) => DropdownMenuItem(
-                      value: msg,
-                      child: Text(msg),
-                    )).toList(),
-                    onChanged: isSaved || isSaving ? null : (value) {
-                      if (value != null) {
-                        setModalState(() {
-                          selectedIdea = value;
-                          if (value != "Custom...") {
-                            messageController.text = value;
-                          }
-                          if (value == "Parked here" || value == "Tailgate spot") {
-                            selectedPostType = 'balloon';
-                            isPermanent = false;
-                          }
-                        });
-                      }
-                    },
-                  ),
+              final newPost = Post(
+                latitude: coord.latitude,
+                longitude: coord.longitude,
+                messageContent: draft.caption,
+                creatorId: AuthService().currentUser?.uid ?? 'anonymous',
+                ownerId: AuthService().currentUser?.uid,
+                reach: 50,
+                visibilityType: '1-to-many',
+                isSafe: true,
+                altitude: postAltitude,
+                placeName: address,
+                placeCategory: placeCategory,
+                postType: draft.postType,
+                isPermanent: effectivePermanent,
+                anchorSurface: draft.postType == 'balloon' ? 'terrain' : 'building',
+                expiresAt: effectivePermanent
+                    ? Post.permanentSentinel
+                    : DateTime.now().add(const Duration(hours: 24)),
+              );
 
-                  const SizedBox(height: 12),
-                  // Post Type Toggle: Ground Pin vs 15m Sky Balloon
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ChoiceChip(
-                          label: const Center(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text('📍 Ground Pin'),
-                            ),
-                          ),
-                          selected: selectedPostType == 'pin',
-                          onSelected: isSaved || isSaving
-                              ? null
-                              : (val) {
-                                  if (val) setModalState(() => selectedPostType = 'pin');
-                                },
-                          selectedColor: const Color(0xFF1A8CFF),
-                          backgroundColor: const Color(0xFFF4F6FB),
-                          labelStyle: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: selectedPostType == 'pin'
-                                ? Colors.white
-                                : const Color(0xFF4A5568),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ChoiceChip(
-                          label: const Center(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text('🎈 Sky Balloon'),
-                            ),
-                          ),
-                          selected: selectedPostType == 'balloon',
-                          onSelected: isSaved || isSaving
-                              ? null
-                              : (val) {
-                                  if (val) setModalState(() => selectedPostType = 'balloon');
-                                },
-                          selectedColor: const Color(0xFF1A8CFF),
-                          backgroundColor: const Color(0xFFF4F6FB),
-                          labelStyle: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: selectedPostType == 'balloon'
-                                ? Colors.white
-                                : const Color(0xFF4A5568),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+              final createdPost = await _apiService.createPost(
+                newPost,
+                clientPostId: sheetClientPostId,
+              );
 
-                  const SizedBox(height: 10),
-                  if (isSignedIn)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('📌 Forever')),
-                            selected: isPermanent,
-                            onSelected: isSaved || isSaving
-                                ? null
-                                : (val) {
-                                    if (val) setModalState(() => isPermanent = true);
-                                  },
-                            selectedColor: const Color(0xFF4F8EF7),
-                            backgroundColor: const Color(0xFFF4F6FB),
-                            labelStyle: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: isPermanent ? Colors.white : const Color(0xFF4A5568),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('⚡ Today')),
-                            selected: !isPermanent,
-                            onSelected: isSaved || isSaving
-                                ? null
-                                : (val) {
-                                    if (val) setModalState(() => isPermanent = false);
-                                  },
-                            selectedColor: const Color(0xFFD97706),
-                            backgroundColor: const Color(0xFFF4F6FB),
-                            labelStyle: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: !isPermanent ? Colors.white : const Color(0xFF4A5568),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  const SizedBox(height: 12),
-                  // Message / Listing details field
-                  TextField(
-                    controller: messageController,
-                    enabled: !isSaved && !isSaving,
-                    textInputAction: TextInputAction.done,
-                    maxLines: 3,
-                    style: const TextStyle(color: Color(0xFF0D1220), fontSize: 16, fontWeight: FontWeight.w800),
-                    decoration: InputDecoration(
-                      hintText: 'What should people know here?',
-                      hintStyle: const TextStyle(color: Color(0xFF9CA8C0), fontSize: 14, fontWeight: FontWeight.w700),
-                      filled: true,
-                      fillColor: const Color(0xFFF4F6FB),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFDDE3EE)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFDDE3EE)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF4F8EF7), width: 1.5),
-                      ),
-                      contentPadding: const EdgeInsets.all(14),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  if (!isSaved)
-                    GestureDetector(
-                      onTap: isSaving ? null : () async {
-                        if (messageController.text.trim().isEmpty) return;
-                        setModalState(() => isSaving = true);
-                        try {
-                          final effectivePermanent = isSignedIn && isPermanent;
-                          // RULE 1: Strictly terrain-relative altitude in meters!
-                          final double postAltitude = selectedPostType == 'balloon'
-                              ? AppSizes.balloonAltitude
-                              : AppSizes.eyeLevelPinAltitude;
-                          final newPost = Post(
-                            latitude: coord.latitude,
-                            longitude: coord.longitude,
-                            messageContent: messageController.text.trim(),
-                            creatorId: AuthService().currentUser?.uid ?? 'anonymous',
-                            ownerId: AuthService().currentUser?.uid,
-                            reach: 50,
-                            visibilityType: '1-to-many',
-                            isSafe: true,
-                            altitude: postAltitude,
-                            placeName: address,
-                            postType: selectedPostType,
-                            isPermanent: effectivePermanent,
-                            anchorSurface: selectedPostType == 'balloon' ? 'terrain' : 'map',
-                            expiresAt: effectivePermanent
-                                ? Post.permanentSentinel
-                                : DateTime.now().add(const Duration(hours: 24)),
-                          );
-                          createdPost = await _apiService.createPost(
-                            newPost,
-                            clientPostId: sheetClientPostId,
-                          );
-                          AuthService().hasDroppedFreePost = true;
-                          setModalState(() { isSaved = true; isSaving = false; });
+              final activeUser = AuthService().currentUser;
+              if (activeUser != null && activeUser.isAnonymous) {
+                await AuthService().recordGuestPostCreated(createdPost.id ?? sheetClientPostId);
+              }
 
-                          Future.delayed(const Duration(milliseconds: 1500), () {
-                            if (mounted && Navigator.canPop(context)) {
-                              Navigator.pop(context);
+              _fetchProperties(coord.latitude, coord.longitude);
 
-                              final user = AuthService().currentUser;
-                              if (user != null && user.isAnonymous && createdPost?.id != null) {
-                                _showSaveItToast(createdPost!.id!);
-                              }
-                            }
-                          });
-                        } catch (e) {
-                          setModalState(() => isSaving = false);
-                          final friendlyMsg = e is PostApiException
-                              ? e.message
-                              : 'Could not drop post right now. Please try again.';
-                          if (mounted) {
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              SnackBar(
-                                content: Text(friendlyMsg),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          }
-                        }
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 17),
-                        decoration: BoxDecoration(
-                          gradient: isSaving
-                            ? const LinearGradient(colors: [Color(0xFF2A3A5C), Color(0xFF2A3A5C)])
-                            : const LinearGradient(colors: [Color(0xFF3A6FD8), Color(0xFF4F8EF7)]),
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: isSaving ? [] : [
-                            BoxShadow(
-                              color: _PostColors.brand.withValues(alpha: 0.3),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: isSaving
-                            ? const SizedBox(width: 22, height: 22,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                            : const Text('Drop Post',
-                                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                        ),
-                      ),
+              if (sheetCtx.mounted) {
+                Navigator.pop(sheetCtx);
+              }
+              if (!mounted) return;
+
+              if (activeUser != null && activeUser.isAnonymous && createdPost.id != null) {
+                _showSaveItToast(createdPost.id!);
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    backgroundColor: const Color(0xFF121A2E),
+                    content: Text(
+                      'Note anchored at $address',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                     ),
-                  if (isSaved && createdPost != null)
-                    GestureDetector(
-                      onTap: () {
-                        HapticFeedback.heavyImpact();
-                        Navigator.pop(context);
+                    action: SnackBarAction(
+                      label: 'Reveal in AR',
+                      textColor: AppColors.accent,
+                      onPressed: () {
                         Navigator.push(
                           context,
                           PageRouteBuilder(
@@ -1224,46 +882,30 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                             pageBuilder: (_, _, _) => ArView(
                               initialTargetLat: coord.latitude,
                               initialTargetLng: coord.longitude,
-                              initialTargetName: createdPost!.messageContent.trim().isNotEmpty
-                                  ? createdPost!.messageContent.trim()
-                                  : address,
+                              initialUserLat: _lastKnownLat,
+                              initialUserLng: _lastKnownLng,
+                              initialTargetName: createdPost.messageContent,
                             ),
                           ),
                         );
                       },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 17),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF1E7C4A), Color(0xFF27AE60)],
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF27AE60).withValues(alpha: 0.3),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.view_in_ar_rounded, color: Colors.white, size: 22),
-                            SizedBox(width: 10),
-                            Text('Reveal in AR',
-                              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                          ],
-                        ),
-                      ),
-                    ),
-                      ],
                     ),
                   ),
-                ],
-              ),
-              ),
-            );
+                );
+              }
+            } catch (e) {
+              final friendlyMsg = e is PostApiException
+                  ? e.message
+                  : 'Could not drop post right now. Please try again.';
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(friendlyMsg),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
+            }
           },
         );
       },
@@ -1310,366 +952,52 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
   }
 
   void _showLoginBottomSheet(BuildContext context, {bool isLimitReached = false}) {
-    showPostLoginBottomSheet(context, isLimitReached: isLimitReached);
+    showPostLoginBottomSheet(
+      context,
+      isLimitReached: isLimitReached,
+      onPostClaimed: () => _fetchProperties(
+        _lastKnownLat ?? _initialPosition.latitude,
+        _lastKnownLng ?? _initialPosition.longitude,
+      ),
+    );
   }
 
   void _showAuthenticatedProfileSheet(BuildContext context) {
-    final user = AuthService().currentUser;
-    final displayName = user?.displayName ?? user?.email ?? 'Authenticated User';
-    
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.75,
-            decoration: const BoxDecoration(
-              color: _PostColors.surface,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    showCreatorProfileSheet(
+      context,
+      onFlyToSpot: (post) {
+        _lastKnownLat = post.latitude;
+        _lastKnownLng = post.longitude;
+        _mapController?.animateCamera(
+          CameraUpdate.newCameraPosition(
+            CameraPosition(
+              target: LatLng(post.latitude, post.longitude),
+              zoom: 19.5,
+              tilt: 45.0,
             ),
-            padding: const EdgeInsets.only(
-              bottom: 24,
-              left: 24,
-              right: 24,
-              top: 14,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.max,
-              children: [
-              Container(
-                width: 40, height: 4,
-                decoration: BoxDecoration(color: _PostColors.divider, borderRadius: BorderRadius.circular(2)),
-              ),
-              const SizedBox(height: 24),
-              const Icon(Icons.account_circle_rounded, color: _PostColors.brand, size: 64),
-              const SizedBox(height: 16),
-              Text(
-                displayName,
-                style: const TextStyle(color: _PostColors.textPrimary, fontSize: 24, fontWeight: FontWeight.w800),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Identity Claimed',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _PostColors.brand, fontSize: 14, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _PostColors.brand.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: _PostColors.brand.withValues(alpha: 0.3)),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.info_outline_rounded, color: _PostColors.brand, size: 20),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Anonymous posts remain completely private. Posts dropped while logged in appear here.',
-                        style: TextStyle(color: _PostColors.textSecondary, fontSize: 12, height: 1.4),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('posts')
-                      .where('owner_id', isEqualTo: user?.uid)
-                      .snapshots(),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator(color: _PostColors.brand));
-                    }
-                    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                      return const Center(
-                        child: Text(
-                          "You haven't dropped any persistent posts yet.",
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: _PostColors.textSecondary, fontSize: 16),
-                        ),
-                      );
-                    }
-                    
-                    final docs = snapshot.data!.docs;
-                    return ListView.builder(
-                      itemCount: docs.length,
-                      itemBuilder: (context, index) {
-                        final doc = docs[index];
-                        final data = doc.data() as Map<String, dynamic>;
-                        final caption = data['caption'] ?? data['message_content'] ?? 'Untitled';
-                        DateTime? expiresAt;
-                        if (data['expires_at'] is Timestamp) {
-                          expiresAt = (data['expires_at'] as Timestamp).toDate();
-                        } else if (data['expires_at'] is String) {
-                          expiresAt = DateTime.tryParse(data['expires_at']);
-                        }
-                        
-                        final bool isPerm = data['is_permanent'] == true ||
-                            (expiresAt != null && expiresAt.year >= 2090);
-                        expiresAt ??= DateTime.now().add(const Duration(hours: 24));
-
-                        String countdown;
-                        if (isPerm) {
-                          countdown = '📌 Forever';
-                        } else {
-                          final diff = expiresAt.difference(DateTime.now());
-                          if (diff.isNegative) {
-                            countdown = 'Expired';
-                          } else if (diff.inHours >= 48) {
-                            countdown = 'Active · ${diff.inDays}d left';
-                          } else {
-                            countdown = '⚡ Today · ${diff.inHours}h ${diff.inMinutes.remainder(60)}m left';
-                          }
-                        }
-
-                        return Card(
-                          color: _PostColors.surfaceAlt,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            title: Text(
-                              caption,
-                              style: const TextStyle(color: _PostColors.textPrimary, fontWeight: FontWeight.bold),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              countdown,
-                              style: const TextStyle(color: _PostColors.brand, fontSize: 12),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.edit_rounded, color: _PostColors.textSecondary),
-                                  tooltip: 'Edit caption',
-                                  onPressed: () {
-                                    final TextEditingController controller = TextEditingController(text: caption);
-                                    showDialog(
-                                      context: context,
-                                      builder: (dialogCtx) {
-                                        return AlertDialog(
-                                          backgroundColor: _PostColors.surface,
-                                          title: const Text('Edit Post', style: TextStyle(color: _PostColors.textPrimary)),
-                                          content: TextField(
-                                            controller: controller,
-                                            style: const TextStyle(color: _PostColors.textPrimary),
-                                            decoration: const InputDecoration(
-                                              hintText: 'Update your caption...',
-                                              hintStyle: TextStyle(color: _PostColors.textSecondary),
-                                            ),
-                                          ),
-                                          actions: [
-                                            TextButton(
-                                              onPressed: () => Navigator.pop(dialogCtx),
-                                              child: const Text('Cancel', style: TextStyle(color: _PostColors.textSecondary)),
-                                            ),
-                                            TextButton(
-                                              onPressed: () async {
-                                                final newText = controller.text.trim();
-                                                if (newText.isEmpty) return;
-                                                final updated = await ApiService().updatePost(
-                                                  doc.id,
-                                                  caption: newText,
-                                                );
-                                                if (dialogCtx.mounted) Navigator.pop(dialogCtx);
-                                                if (context.mounted) {
-                                                  ScaffoldMessenger.of(context).showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(
-                                                        updated != null
-                                                            ? 'Post updated'
-                                                            : 'Could not update post. Try again.',
-                                                      ),
-                                                    ),
-                                                  );
-                                                }
-                                              },
-                                              child: const Text('Save', style: TextStyle(color: _PostColors.brand)),
-                                            ),
-                                          ],
-                                        );
-                                      },
-                                    );
-                                  },
-                                ),
-                                if (!isPerm)
-                                  IconButton(
-                                    icon: const Icon(Icons.push_pin_outlined, color: _PostColors.brand),
-                                    tooltip: 'Pin permanently',
-                                    onPressed: () async {
-                                      final updated = await ApiService().updatePost(
-                                        doc.id,
-                                        isPermanent: true,
-                                      );
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              updated != null
-                                                  ? 'Post is now pinned permanently!'
-                                                  : 'Could not update post.',
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                  ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_rounded, color: Colors.redAccent),
-                                  onPressed: () async {
-                                    final postId = doc.id;
-                                    final confirmed = await showDialog<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        backgroundColor: _PostColors.surface,
-                                        title: const Text('Delete Post?', style: TextStyle(color: _PostColors.textPrimary)),
-                                        content: const Text('This will permanently remove your post from the world.', style: TextStyle(color: _PostColors.textSecondary)),
-                                        actions: [
-                                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: _PostColors.textSecondary))),
-                                          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
-                                        ],
-                                      ),
-                                    );
-                                    if (confirmed != true || !context.mounted) return;
-                                    final success = await ApiService().deletePost(postId);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text(success ? 'Post deleted' : 'Could not delete post. Try again.')),
-                                      );
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              // RBAC Admin Dashboard Button
-              if (user != null)
-                FutureBuilder<DocumentSnapshot>(
-                  future: FirebaseFirestore.instance.collection('users').doc(user.uid).get(),
-                  builder: (context, snapshot) {
-                    if (snapshot.hasData && snapshot.data!.exists) {
-                      final role = (snapshot.data!.data() as Map<String, dynamic>?)?['role'];
-                      if (role == 'admin') {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 16.0),
-                          child: SizedBox(
-                            width: double.infinity,
-                            height: 54,
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(context);
-                                Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminDashboardScreen()));
-                              },
-                              icon: const Icon(Icons.admin_panel_settings_rounded, color: Colors.white),
-                              label: const Text('Admin Dashboard', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF1E2A40),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                    }
-                    return const SizedBox.shrink();
-                  },
-                ),
-              SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: ElevatedButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(context);
-                    await AuthService().signOut();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Logged out successfully')),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.logout_rounded, color: Colors.white),
-                  label: const Text('Sign Out', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.redAccent.withValues(alpha: 0.8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // ── Delete Account ──────────────────────────────────────────
-              TextButton(
-                onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: const Color(0xFF161B25),
-                      title: const Text('Delete Account?',
-                        style: TextStyle(color: Color(0xFFF0F4FF))),
-                      content: const Text(
-                        'This permanently deletes your account and all posts. This cannot be undone.',
-                        style: TextStyle(color: Color(0xFF8896B0))),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, false),
-                          child: const Text('Cancel',
-                            style: TextStyle(color: Color(0xFF8896B0)))),
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          child: const Text('Delete Account',
-                            style: TextStyle(color: Color(0xFFFF5252),
-                              fontWeight: FontWeight.w700))),
-                      ],
-                    ),
-                  );
-                  if (confirmed == true) {
-                    try {
-                      await AuthService().deleteAccount();
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Account deleted.')));
-                      }
-                    } on Exception catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(
-                            'Could not delete account. Please sign out and sign back in, then try again. ($e)')));
-                      }
-                    }
-                  }
-                },
-                child: const Text(
-                  'Delete Account',
-                  style: TextStyle(
-                    color: Color(0xFF4A607A),
-                    fontSize: 13,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
-            ],
           ),
-        ),
+        );
+        _fetchProperties(post.latitude, post.longitude);
+      },
+      onRevealInAr: (post) {
+        Navigator.push(
+          context,
+          PageRouteBuilder(
+            opaque: true,
+            pageBuilder: (_, _, _) => ArView(
+              initialTargetLat: post.latitude,
+              initialTargetLng: post.longitude,
+              initialUserLat: _lastKnownLat,
+              initialUserLng: _lastKnownLng,
+              initialTargetName: post.messageContent,
+            ),
+          ),
         );
       },
+      onPostsChanged: () => _fetchProperties(
+        _lastKnownLat ?? _initialPosition.latitude,
+        _lastKnownLng ?? _initialPosition.longitude,
+      ),
     );
   }
 
@@ -1759,23 +1087,37 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
           Positioned(
             bottom: 240,
             right: 16,
-            child: FloatingActionButton(
-              heroTag: 'profileBtn',
-              backgroundColor: _PostColors.surfaceAlt,
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                final user = AuthService().currentUser;
-                if (user == null || user.isAnonymous) {
-                  _showLoginBottomSheet(context);
-                } else {
-                  _showAuthenticatedProfileSheet(context);
-                }
+            child: StreamBuilder(
+              stream: AuthService().authStateChanges,
+              builder: (context, _) {
+                final signedIn =
+                    AuthService().currentUser != null && !AuthService().currentUser!.isAnonymous;
+                return FloatingActionButton(
+                  heroTag: 'profileBtn',
+                  backgroundColor: _PostColors.surfaceAlt,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(
+                      color: signedIn ? _PostColors.brand : Colors.white12,
+                      width: signedIn ? 2.0 : 1.0,
+                    ),
+                  ),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    final user = AuthService().currentUser;
+                    if (user == null || user.isAnonymous) {
+                      _showLoginBottomSheet(context);
+                    } else {
+                      _showAuthenticatedProfileSheet(context);
+                    }
+                  },
+                  child: Icon(
+                    signedIn ? Icons.verified_user_rounded : Icons.person_rounded,
+                    color: signedIn ? _PostColors.brand : _PostColors.textPrimary,
+                    size: 26,
+                  ),
+                );
               },
-              child: const Icon(
-                Icons.person_rounded,
-                color: _PostColors.textPrimary,
-                size: 26,
-              ),
             ),
           ),
           Positioned(
@@ -1788,7 +1130,10 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
                 HapticFeedback.heavyImpact();
                 Navigator.push(context, PageRouteBuilder(
                   opaque: true,
-                  pageBuilder: (_, _, _) => const ArView(),
+                  pageBuilder: (_, _, _) => ArView(
+                    initialUserLat: _lastKnownLat,
+                    initialUserLng: _lastKnownLng,
+                  ),
                 ));
               },
               child: const Icon(
@@ -1798,94 +1143,7 @@ class _MapScreenState extends State<MapScreen> with TickerProviderStateMixin {
               ),
             ),
           ),
-          IgnorePointer(
-            ignoring: !_isBooting,
-            child: AnimatedOpacity(
-              opacity: _isBooting ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 900),
-              curve: Curves.easeOut,
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFF0A0D14), Color(0xFF0D1220)],
-                  ),
-                ),
-                child: SafeArea(
-                  child: Column(
-                    children: [
-                      const Spacer(flex: 2),
-                      // Wordmark
-                      const Text(
-                        'POST',
-                        style: TextStyle(
-                          color: _PostColors.textPrimary,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 10,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'SPATIAL',
-                        style: TextStyle(
-                          color: _PostColors.textSecondary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w400,
-                          letterSpacing: 6,
-                        ),
-                      ),
-                      const Spacer(),
-                      // Radar
-                      AnimatedBuilder(
-                        animation: _radarCtrl,
-                        builder: (_, _) => SizedBox(
-                          width: 140,
-                          height: 140,
-                          child: CustomPaint(
-                            painter: _RadarPainter(_radarCtrl.value * 2 * math.pi),
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      // Animated micro-copy
-                      FadeTransition(
-                        opacity: _bootTextOpacity,
-                        child: Text(
-                          _currentBootText,
-                          style: const TextStyle(
-                            color: _PostColors.textSecondary,
-                            fontSize: 13,
-                            letterSpacing: 1.5,
-                            fontWeight: FontWeight.w300,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      // Slim progress bar
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 64),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(2),
-                          child: AnimatedBuilder(
-                            animation: _radarCtrl,
-                            builder: (_, _) => LinearProgressIndicator(
-                              value: null,
-                              minHeight: 2,
-                              backgroundColor: _PostColors.divider,
-                              valueColor: AlwaysStoppedAnimation(_PostColors.brand),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const Spacer(flex: 2),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+          PostSplashOverlay(isVisible: _isBooting),
         ],
       ),
     );

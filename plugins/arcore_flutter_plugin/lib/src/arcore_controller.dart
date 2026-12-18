@@ -66,6 +66,7 @@ class ArCoreController {
   BoolResultHandler? onCenterHitBuilding;
   CenterTargetChangedHandler? onCenterTargetChanged;
   Function(Map<String, dynamic>)? onCompatibilityError;
+  Function(Map<String, dynamic>)? onArError;
   String trackingState = '';
   ArCoreAugmentedImageTrackingHandler? onTrackingImage;
 
@@ -146,6 +147,12 @@ class ArCoreController {
         if (onCompatibilityError != null) {
           final args = Map<String, dynamic>.from(call.arguments as Map);
           onCompatibilityError!(args);
+        }
+        break;
+      case 'onArError':
+        if (onArError != null && call.arguments is Map) {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          onArError!(args);
         }
         break;
       case 'onPlaneTap':

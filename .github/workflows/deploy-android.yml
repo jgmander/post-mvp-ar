@@ -38,6 +38,7 @@ jobs:
           CURRENT=$(grep "^version:" frontend/pubspec.yaml | grep -o '+[0-9]*' | tr -d '+')
           NEXT=$((CURRENT + 1))
           sed -i "s/version: ${SEMVER}+${CURRENT}/version: ${SEMVER}+${NEXT}/" frontend/pubspec.yaml
+          echo "SEMVER=${SEMVER}" >> $GITHUB_ENV
           echo "VERSION_CODE=${NEXT}" >> $GITHUB_ENV
 
       - name: Setup Java
@@ -159,6 +160,43 @@ jobs:
           releaseFiles: frontend/build/app/outputs/bundle/release/app-release.aab
           track: internal
           status: completed
+
+      # ── Promote Uploaded Version Code to Play Store Closed Testing (Alpha Track) ──
+      - name: Promote AAB to Play Store Closed Testing (Alpha Track)
+        continue-on-error: true
+        env:
+          PLAY_SA_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -m pip install --quiet google-api-python-client google-auth
+          python3 - << 'PY'
+          import json, os
+          from google.oauth2 import service_account
+          from googleapiclient.discovery import build
+
+          vc = os.environ["VERSION_CODE"]
+          info = json.loads(os.environ["PLAY_SA_JSON"])
+          creds = service_account.Credentials.from_service_account_info(
+              info, scopes=["https://www.googleapis.com/auth/androidpublisher"]
+          )
+          svc = build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
+          edit = svc.edits().insert(body={}, packageName="com.post.spatial").execute()
+          edit_id = edit["id"]
+          svc.edits().tracks().update(
+              packageName="com.post.spatial",
+              editId=edit_id,
+              track="alpha",
+              body={
+                  "track": "alpha",
+                  "releases": [{
+                      "name": f"{os.environ.get('SEMVER', '1.1.2')} ({vc})",
+                      "versionCodes": [str(vc)],
+                      "status": "completed",
+                  }],
+              },
+          ).execute()
+          svc.edits().commit(packageName="com.post.spatial", editId=edit_id).execute()
+          print(f"Promoted versionCode {vc} to Play Store alpha (Closed Testing) track.")
+          PY
 
       - name: Clean up Keystore
         if: always()

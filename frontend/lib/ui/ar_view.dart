@@ -15,20 +15,27 @@ import '../services/auth_service.dart';
 import '../services/moderation_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/spatial_tracking_policy.dart';
+import '../widgets/creator_profile_sheet.dart';
 import '../widgets/login_bottom_sheet.dart';
+import '../widgets/magical_post_composer.dart';
 import '../widgets/post_brand_mark.dart';
+import '../widgets/spot_qr_sheet.dart';
 import 'ar_onboarding_overlay.dart';
 
 class ArView extends StatefulWidget {
   final double? initialTargetLat;
   final double? initialTargetLng;
   final String? initialTargetName;
+  final double? initialUserLat;
+  final double? initialUserLng;
 
   const ArView({
     super.key,
     this.initialTargetLat,
     this.initialTargetLng,
     this.initialTargetName,
+    this.initialUserLat,
+    this.initialUserLng,
   });
 
   @override
@@ -98,9 +105,10 @@ class _ArViewState extends State<ArView>
   final StringBuffer _debugLog = StringBuffer();
   int _buildingHitCount = 0;
 
-  // Demo Mode (iPad / unsupported device)
+  // Demo Mode / Recoverable Camera Error State
   bool _isDemoMode = false;
   String _demoModeReason = '';
+  String? _arRecoverableWarning;
 
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
@@ -157,23 +165,19 @@ class _ArViewState extends State<ArView>
   Future<void> _loadPostsInBackground() async {
     try {
       _hiddenPostIds = await ModerationService().getHiddenPostIds();
-      Position? position = await Geolocator.getLastKnownPosition();
-      position ??= Position(
-        latitude: 33.9762,
-        longitude: -118.4170,
-        timestamp: DateTime.now(),
-        accuracy: 100,
-        altitude: 0,
-        heading: 0,
-        speed: 0,
-        speedAccuracy: 0,
-        altitudeAccuracy: 0,
-        headingAccuracy: 0,
-      );
-      final posts = await _apiService.getNearbyPosts(
-        position.latitude,
-        position.longitude,
-      );
+      double? seedLat = widget.initialUserLat ?? widget.initialTargetLat;
+      double? seedLng = widget.initialUserLng ?? widget.initialTargetLng;
+
+      if (seedLat == null || seedLng == null) {
+        // Yield 1500ms to ARCore Camera 0 boot on Pixel before touching Geolocator HAL
+        await Future.delayed(const Duration(milliseconds: 1500));
+        if (!mounted) return;
+        final position = await Geolocator.getLastKnownPosition();
+        seedLat = position?.latitude ?? 33.9762;
+        seedLng = position?.longitude ?? -118.4170;
+      }
+
+      final posts = await _apiService.getNearbyPosts(seedLat, seedLng);
       if (mounted) {
         setState(() {
           nearbyPosts = posts
@@ -182,7 +186,7 @@ class _ArViewState extends State<ArView>
         });
         _renderPosts();
       }
-      _startPostsListener(position.latitude, position.longitude);
+      _startPostsListener(seedLat, seedLng);
     } catch (e) {
       debugPrint('AR background post load failed (non-fatal): $e');
     }
@@ -334,9 +338,36 @@ class _ArViewState extends State<ArView>
     arCoreController.onCenterHitBuilding = _handleCenterHitBuilding;
     arCoreController.onCenterTargetChanged = _handleCenterTargetChanged;
     arCoreController.onCompatibilityError = _handleCompatibilityError;
+    arCoreController.onArError = _handleArError;
     _arCoreInitialized = true;
     arCoreController.resume();
     _vpsTimer = Timer.periodic(const Duration(seconds: 1), (_) => _updateVPS());
+  }
+
+  void _handleArError(Map<String, dynamic> err) {
+    final stage = (err['stage'] as String?) ?? 'ar_runtime';
+    final code = (err['code'] as String?) ?? 'UNKNOWN';
+    final message = (err['message'] as String?) ?? 'AR session warning';
+    final recoverable = err['recoverable'] != false;
+
+    _apiService.logArTelemetry(
+      stage: stage,
+      code: code,
+      message: message,
+      recoverable: recoverable,
+      lat: (_currentPose?['latitude'] as num?)?.toDouble() ?? widget.initialUserLat,
+      lng: (_currentPose?['longitude'] as num?)?.toDouble() ?? widget.initialUserLng,
+    );
+
+    if (!mounted) return;
+    if (!recoverable) {
+      setState(() {
+        _isDemoMode = true;
+        _demoModeReason = message;
+      });
+    } else if (code == 'CAMERA_NOT_AVAILABLE' || code == 'CAMERA_PERMISSION_DENIED') {
+      setState(() => _arRecoverableWarning = message);
+    }
   }
 
   void _handleCompatibilityError(Map<String, dynamic> info) {
@@ -456,12 +487,12 @@ class _ArViewState extends State<ArView>
     }
   }
 
-  Future<void> _dropGhostPin() async {
+  Future<void> _dropGhostPin({bool startWithVoice = false}) async {
     // Hard single-popup mutex: prevents stacked sheets under any gesture or network timing
     if (_isDropSheetOpen || _isDialogShowing) return;
 
     final user = AuthService().currentUser;
-    if (user != null && user.isAnonymous && AuthService().hasDroppedFreePost) {
+    if (user != null && user.isAnonymous && AuthService().hasReachedGuestLimit) {
       HapticFeedback.heavyImpact();
       _isDropSheetOpen = true;
       await showPostLoginBottomSheet(context, isLimitReached: true)
@@ -488,8 +519,6 @@ class _ArViewState extends State<ArView>
     _isDropSheetOpen = true;
     HapticFeedback.mediumImpact();
 
-    // Freeze target snapshot immediately (120ms max raycast check, fallback to live 6Hz target)
-    // so the sheet opens with ZERO perceptible network delay!
     Map<String, dynamic>? freshTarget;
     try {
       freshTarget = await arCoreController
@@ -529,6 +558,7 @@ class _ArViewState extends State<ArView>
       anchorSurface: anchorSurface,
       hitDistance: hitDistance,
       isOpenSkyMode: isOpenSkyMode,
+      startWithVoice: startWithVoice,
     ).whenComplete(() {
       if (mounted) {
         setState(() => _isDropSheetOpen = false);
@@ -538,7 +568,7 @@ class _ArViewState extends State<ArView>
     });
   }
 
-  // ─── Post Creation Bottom Sheet ─────────────────────────────────
+  // ─── Magical Zero-Decision Voice + Text Composer Sheet ──────────
 
   Future<void> _showGhostPinSheet({
     required double lat,
@@ -547,38 +577,28 @@ class _ArViewState extends State<ArView>
     required String anchorSurface,
     required double hitDistance,
     bool isOpenSkyMode = false,
+    bool startWithVoice = false,
   }) {
-    final contentController = TextEditingController();
     final currentUser = AuthService().currentUser;
     final bool isSignedIn = currentUser != null && !currentUser.isAnonymous;
     final String sheetClientPostId = ApiService.generateClientPostId();
 
-    bool isSubmitting = false;
     bool placeResolutionStarted = false;
     String placeName = 'Locating spot...';
     String placeCategory = anchorSurface.toUpperCase();
-    // In Open-Sky Mode (golf course fairways, stadium lots, parks, beaches), pre-select
-    // a 15m Sky Balloon + Today (24h) so parked cars & tailgates tower visibly above crowds!
-    String selectedPostType = isOpenSkyMode ? 'balloon' : 'pin';
-    bool isPermanent = isOpenSkyMode ? false : isSignedIn;
 
     final String lockSummary = isOpenSkyMode
-        ? 'Open-Sky GPS · Great for Parking & Tailgates'
+        ? 'Open-Sky GPS · Parking & Tailgates'
         : anchorSurface == 'building'
-            ? 'Anchored to Building${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
+            ? 'Building Wall${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m" : ""}'
             : anchorSurface == 'surface'
-                ? 'Anchored to Object${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
-                : anchorSurface == 'terrain'
-                    ? 'Anchored to Ground${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m away" : ""}'
-                    : 'Anchored Nearby';
+                ? 'Surface${hitDistance >= 1 ? " · ${hitDistance.toStringAsFixed(0)}m" : ""}'
+                : 'Outdoor Spot';
 
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1A1A2E),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+      backgroundColor: Colors.transparent,
       builder: (BuildContext sheetContext) {
         return StatefulBuilder(
           builder: (BuildContext sheetContext, StateSetter setModalState) {
@@ -596,479 +616,152 @@ class _ArViewState extends State<ArView>
               });
             }
 
-            final List<String> quickMessages = [
-              if (isOpenSkyMode) ...[
-                'Parked here',
-                'Tailgate spot',
-                'Meet here',
-              ],
-              ..._getQuickMessages(placeCategory).where((m) => m != 'Meet me here' || !isOpenSkyMode),
-              'Custom...',
-            ];
+            return MagicalPostComposer(
+              initialPlaceName: placeName == 'Locating spot...' ? lockSummary : placeName,
+              initialPlaceCategory: placeCategory,
+              anchorSurface: anchorSurface,
+              lockSummary: lockSummary,
+              isOpenSkyMode: isOpenSkyMode,
+              isSignedIn: isSignedIn,
+              startWithVoice: startWithVoice,
+              onSubmit: (MagicalPostDraftResult draft) async {
+                try {
+                  // RULE 1: Strictly terrain-relative altitude in meters!
+                  final double postAlt = draft.postType == 'balloon'
+                      ? AppSizes.balloonAltitude
+                      : pinAltAboveTerrain;
 
-            final sheetMedia = MediaQuery.of(sheetContext);
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: sheetMedia.viewInsets.bottom,
-                left: 20 + sheetMedia.padding.left,
-                right: 20 + sheetMedia.padding.right,
-                top: 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
+                  final resolvedPlace =
+                      (placeName == 'Locating spot...') ? 'Anchored Location' : placeName;
+                  final effectivePermanent = isSignedIn && draft.isPermanent;
 
-                    // Target Lock Pill
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: (isOpenSkyMode ? AppColors.liveAmber : AppColors.accent)
-                            .withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: (isOpenSkyMode ? AppColors.liveAmber : AppColors.accent)
-                              .withValues(alpha: 0.48),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            isOpenSkyMode ? Icons.satellite_alt_rounded : Icons.my_location_rounded,
-                            color: isOpenSkyMode ? AppColors.liveAmber : AppColors.accent,
-                            size: 14,
+                  final newPost = Post(
+                    latitude: lat,
+                    longitude: lng,
+                    altitude: postAlt,
+                    messageContent: draft.caption,
+                    creatorId: AuthService().currentUser?.uid ?? 'anonymous',
+                    ownerId: AuthService().currentUser?.uid,
+                    visibilityType: '1-to-many',
+                    reach: 50,
+                    placeName: resolvedPlace,
+                    placeCategory: placeCategory,
+                    postType: draft.postType,
+                    isPermanent: effectivePermanent,
+                    anchorSurface: anchorSurface,
+                    expiresAt: effectivePermanent
+                        ? Post.permanentSentinel
+                        : DateTime.now().add(const Duration(hours: 24)),
+                  );
+
+                  final created = await _apiService.createPost(
+                    newPost,
+                    clientPostId: sheetClientPostId,
+                  );
+
+                  final activeUser = AuthService().currentUser;
+                  if (activeUser != null && activeUser.isAnonymous) {
+                    await AuthService().recordGuestPostCreated(created.id ?? sheetClientPostId);
+                  }
+
+                  if (created.isFlagged == false) {
+                    final nodeName = created.id ?? sheetClientPostId;
+                    final material = ArCoreMaterial(
+                      color: AppColors.ownPost.withValues(alpha: 0.9),
+                    );
+                    final sphere = ArCoreSphere(
+                      materials: [material],
+                      radius: draft.postType == 'balloon'
+                          ? AppSizes.balloonRadius
+                          : AppSizes.pinRadius,
+                    );
+                    final node = ArCoreNode(
+                      name: nodeName,
+                      shape: sphere,
+                    );
+
+                    setState(() {
+                      nearbyPosts.removeWhere((p) => p.id == created.id);
+                      nearbyPosts.add(created);
+                      _renderedPostIds.add(nodeName);
+                    });
+
+                    // RULE 2: Always use resolveAnchorOnTerrainAsync.
+                    try {
+                      await arCoreController
+                          .resolveAnchorOnTerrainAsync(
+                            node,
+                            lat,
+                            lng,
+                            postAlt,
+                            label: created.messageContent,
+                            isLive24h: created.isLive24h,
+                            anchorSurface: created.anchorSurface ?? anchorSurface,
+                          )
+                          .timeout(const Duration(seconds: 3));
+                    } catch (_) {
+                      _renderedPostIds.remove(nodeName);
+                    }
+
+                    HapticFeedback.heavyImpact();
+                    await Future.delayed(const Duration(milliseconds: 90));
+                    HapticFeedback.heavyImpact();
+
+                    if (sheetContext.mounted) {
+                      Navigator.pop(sheetContext);
+                    }
+
+                    if (!mounted) return;
+                    if (draft.postType == 'balloon') {
+                      _showDropSuccessBanner(
+                        '🎈 Sky Balloon Anchored · Tilt Up Along the Tether!',
+                        duration: const Duration(milliseconds: 4300),
+                      );
+                    } else if (anchorSurface == 'building') {
+                      final suffix = effectivePermanent ? 'Forever' : 'Today';
+                      _showDropSuccessBanner('🏷️ Sticker Stuck ($suffix) · $resolvedPlace');
+                    } else {
+                      final bannerPrefix =
+                          effectivePermanent ? '📌 Pinned Forever' : '⚡ Live for Today';
+                      _showDropSuccessBanner('$bannerPrefix · $resolvedPlace');
+                    }
+
+                    if (activeUser != null && activeUser.isAnonymous && created.id != null) {
+                      _showSaveItToast(created.id!);
+                    }
+                  } else {
+                    if (sheetContext.mounted) Navigator.pop(sheetContext);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: const Text(
+                            'Post submitted for moderation review.',
+                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                           ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              lockSummary,
-                              style: TextStyle(
-                                color: isOpenSkyMode ? AppColors.liveAmber : AppColors.accent,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
+                          backgroundColor: Colors.orange.shade800,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  }
+                } catch (e) {
+                  final friendlyMsg =
+                      e is PostApiException ? e.message : 'Could not drop post: $e';
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(friendlyMsg),
+                        behavior: SnackBarBehavior.floating,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    if (placeName.isNotEmpty && placeName != 'Unknown Location')
-                      Row(
-                        children: [
-                          const PostBrandMark(size: 26),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              placeName,
-                              style: const TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    const SizedBox(height: 16),
-
-                    // Quick Ideas
-                    DropdownButtonFormField<String>(
-                      decoration: InputDecoration(
-                        labelText: 'Quick Idea (Optional)',
-                        labelStyle: const TextStyle(
-                          color: Colors.white70,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        filled: true,
-                        fillColor: Colors.black.withValues(alpha: 0.3),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Colors.white24),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: AppColors.accent),
-                        ),
-                      ),
-                      dropdownColor: const Color(0xFF1A1A2E),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      icon: const Icon(Icons.keyboard_arrow_down, color: AppColors.accent),
-                      items: quickMessages
-                          .map((msg) => DropdownMenuItem(value: msg, child: Text(msg)))
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null && value != 'Custom...') {
-                          setModalState(() {
-                            contentController.text = value;
-                          });
-                        }
-                      },
-                      hint: const Text(
-                        'Pick a prompt or write your own...',
-                        style: TextStyle(color: Colors.white38, fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Post Type Selection (Building Sticker / Ground Pin vs Sky Balloon)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: Center(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  anchorSurface == 'building'
-                                      ? '🏷️ Building Sticker'
-                                      : '📍 Ground Pin',
-                                ),
-                              ),
-                            ),
-                            selected: selectedPostType == 'pin',
-                            onSelected: (val) {
-                              if (val) setModalState(() => selectedPostType = 'pin');
-                            },
-                            selectedColor: AppColors.ownPost,
-                            backgroundColor: Colors.black45,
-                            labelStyle: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text('🎈 Sky Balloon'),
-                              ),
-                            ),
-                            selected: selectedPostType == 'balloon',
-                            onSelected: (val) {
-                              if (val) setModalState(() => selectedPostType = 'balloon');
-                            },
-                            selectedColor: AppColors.ownPost,
-                            backgroundColor: Colors.black45,
-                            labelStyle: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Lifespan Toggle: Forever vs Today
-                    if (isSignedIn)
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text('📌 Forever'),
-                                ),
-                              ),
-                              selected: isPermanent,
-                              onSelected: (val) {
-                                if (val) setModalState(() => isPermanent = true);
-                              },
-                              selectedColor: AppColors.ownPost,
-                              backgroundColor: Colors.black45,
-                              labelStyle: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: isPermanent ? Colors.white : Colors.white70,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text('⚡ Today'),
-                                ),
-                              ),
-                              selected: !isPermanent,
-                              onSelected: (val) {
-                                if (val) setModalState(() => isPermanent = false);
-                              },
-                              selectedColor: AppColors.liveAmber,
-                              backgroundColor: Colors.black45,
-                              labelStyle: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: !isPermanent ? Colors.black : Colors.white70,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    else
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Text(
-                          '⚡ Guest posts stay live for Today (sign in right after to keep Forever)',
-                          style: TextStyle(color: Colors.white60, fontSize: 12),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-
-                    const SizedBox(height: 14),
-
-                    // Caption Field
-                    TextField(
-                      controller: contentController,
-                      autofocus: true,
-                      textInputAction: TextInputAction.done,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: isOpenSkyMode
-                            ? 'Tag your spot or message'
-                            : 'What should people know here?',
-                        hintText: isOpenSkyMode
-                            ? 'e.g. Parked by Row 4, Tailgate tent...'
-                            : 'e.g. Get the cauliflower tacos, Ask for Tommy...',
-                        hintStyle: const TextStyle(color: Colors.white30, fontSize: 14),
-                        labelStyle: const TextStyle(
-                          color: Colors.white70,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Colors.white24),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: AppColors.accent),
-                        ),
-                      ),
-                      maxLines: 2,
-                    ),
-                    const SizedBox(height: 18),
-
-                    isSubmitting
-                        ? const Center(child: CircularProgressIndicator(color: AppColors.accent))
-                        : SizedBox(
-                            width: double.infinity,
-                            height: 52,
-                            child: ElevatedButton(
-                              onPressed: () async {
-                                final text = contentController.text.trim();
-                                if (text.isEmpty) return;
-                                setModalState(() => isSubmitting = true);
-
-                                try {
-                                  // RULE 1: Strictly terrain-relative altitude in meters!
-                                  final double postAlt = selectedPostType == 'balloon'
-                                      ? AppSizes.balloonAltitude
-                                      : pinAltAboveTerrain;
-
-                                  final resolvedPlace = (placeName == 'Locating spot...')
-                                      ? 'Anchored Location'
-                                      : placeName;
-                                  final effectivePermanent = isSignedIn && isPermanent;
-                                  final newPost = Post(
-                                    latitude: lat,
-                                    longitude: lng,
-                                    altitude: postAlt,
-                                    messageContent: text,
-                                    creatorId: AuthService().currentUser?.uid ?? 'anonymous',
-                                    ownerId: AuthService().currentUser?.uid,
-                                    visibilityType: '1-to-many',
-                                    reach: 50,
-                                    placeName: resolvedPlace,
-                                    placeCategory: placeCategory,
-                                    postType: selectedPostType,
-                                    isPermanent: effectivePermanent,
-                                    anchorSurface: anchorSurface,
-                                    expiresAt: effectivePermanent
-                                        ? Post.permanentSentinel
-                                        : DateTime.now().add(const Duration(hours: 24)),
-                                  );
-
-                                  final created = await _apiService.createPost(
-                                    newPost,
-                                    clientPostId: sheetClientPostId,
-                                  );
-                                  AuthService().hasDroppedFreePost = true;
-
-                                  if (created.isFlagged == false) {
-                                    final nodeName = created.id ?? sheetClientPostId;
-                                    final material = ArCoreMaterial(
-                                      color: AppColors.ownPost.withValues(alpha: 0.9),
-                                    );
-                                    final sphere = ArCoreSphere(
-                                      materials: [material],
-                                      radius: selectedPostType == 'balloon'
-                                          ? AppSizes.balloonRadius
-                                          : AppSizes.pinRadius,
-                                    );
-                                    final node = ArCoreNode(
-                                      name: nodeName,
-                                      shape: sphere,
-                                    );
-
-                                    setState(() {
-                                      nearbyPosts.removeWhere((p) => p.id == created.id);
-                                      nearbyPosts.add(created);
-                                      _renderedPostIds.add(nodeName);
-                                    });
-
-                                    // RULE 2: Always use resolveAnchorOnTerrainAsync.
-                                    // Guard local AR placement separately so a transient Cloud ARCore
-                                    // blip never tells the user their saved post failed; _renderPosts()
-                                    // retries automatically on the next 1Hz VPS tick if needed.
-                                    try {
-                                      await arCoreController
-                                          .resolveAnchorOnTerrainAsync(
-                                            node,
-                                            lat,
-                                            lng,
-                                            postAlt,
-                                            label: created.messageContent,
-                                            isLive24h: created.isLive24h,
-                                            anchorSurface: created.anchorSurface ?? anchorSurface,
-                                          )
-                                          .timeout(const Duration(seconds: 3));
-                                    } catch (_) {
-                                      _renderedPostIds.remove(nodeName);
-                                    }
-
-                                    HapticFeedback.heavyImpact();
-                                    await Future.delayed(const Duration(milliseconds: 100));
-                                    HapticFeedback.heavyImpact();
-
-                                    if (sheetContext.mounted) {
-                                      Navigator.pop(sheetContext);
-                                    }
-
-                                    if (!mounted) return;
-                                    if (selectedPostType == 'balloon') {
-                                      _showDropSuccessBanner(
-                                        '🎈 Sky Balloon Anchored · Tilt Up Along the Tether!',
-                                        duration: const Duration(milliseconds: 4300),
-                                      );
-                                    } else if (anchorSurface == 'building') {
-                                      final suffix = effectivePermanent ? 'Forever' : 'Today';
-                                      _showDropSuccessBanner('🏷️ Sticker Stuck ($suffix) · $resolvedPlace');
-                                    } else {
-                                      final bannerPrefix = effectivePermanent
-                                          ? '📌 Pinned Forever'
-                                          : '⚡ Live for Today';
-                                      _showDropSuccessBanner('$bannerPrefix · $resolvedPlace');
-                                    }
-
-                                    final user = AuthService().currentUser;
-                                    if (user != null && user.isAnonymous && created.id != null) {
-                                      _showSaveItToast(created.id!);
-                                    }
-                                  } else {
-                                    if (sheetContext.mounted) Navigator.pop(sheetContext);
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: const Text(
-                                            'Post submitted for moderation review.',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                          backgroundColor: Colors.orange.shade800,
-                                          behavior: SnackBarBehavior.floating,
-                                        ),
-                                      );
-                                    }
-                                  }
-                                } catch (e) {
-                                  final friendlyMsg = e is PostApiException
-                                      ? e.message
-                                      : 'Could not drop post: $e';
-                                  if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(friendlyMsg),
-                                        behavior: SnackBarBehavior.floating,
-                                      ),
-                                    );
-                                  }
-                                  setModalState(() => isSubmitting = false);
-                                }
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.ownPost,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  side: BorderSide(color: Colors.white.withValues(alpha: 0.7), width: 1.2),
-                                ),
-                                elevation: 6,
-                              ),
-                              child: Text(
-                                isSignedIn && isPermanent
-                                    ? '📌 Post Forever'
-                                    : '⚡ Post for Today',
-                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ),
-                    const SizedBox(height: 26),
-                  ],
-                ),
-              ),
+                    );
+                  }
+                }
+              },
             );
           },
         );
       },
     );
-  }
-
-  List<String> _getQuickMessages(String placeCategory) {
-    final cat = placeCategory.toLowerCase();
-    if (cat.contains('restaurant') || cat.contains('food') || cat.contains('cafe') || cat.contains('bakery')) {
-      return ['Must-order dish:', 'Best seat in the house', 'Skip the line tip:'];
-    } else if (cat.contains('salon') || cat.contains('spa') || cat.contains('store') || cat.contains('shop')) {
-      return ['Ask for...', 'Hidden gem right here', 'Local tip:'];
-    } else if (cat.contains('park') || cat.contains('recreation')) {
-      return ['Hidden playground!', 'Doggie bags here', 'Great walking spot'];
-    }
-    return ['Hidden gem!', 'Insider tip:', 'Meet me here'];
   }
 
   void _showSaveItToast(String createdPostId) {
@@ -1236,6 +929,20 @@ class _ArViewState extends State<ArView>
           ),
           actions: [
             IconButton(
+              icon: const Icon(Icons.qr_code_2_rounded, color: AppColors.accent),
+              tooltip: 'Show Spot QR',
+              onPressed: () {
+                Navigator.pop(ctx);
+                showSpotQrSheet(
+                  context,
+                  postId: postId,
+                  caption: post.messageContent,
+                  placeName: post.placeName,
+                  isLive24h: post.isLive24h,
+                );
+              },
+            ),
+            IconButton(
               icon: const Icon(Icons.send, color: AppColors.accent),
               tooltip: 'Share',
               onPressed: () {
@@ -1243,11 +950,13 @@ class _ArViewState extends State<ArView>
                     (post.placeName != null && post.placeName != 'Unknown Location')
                         ? post.placeName!
                         : 'this spot';
-                final mapsUrl = 'https://maps.google.com/?q=${post.latitude},${post.longitude}';
+                final scanUrl = post.id != null && post.id!.isNotEmpty
+                    ? 'https://get-post.co/scan?id=${post.id}'
+                    : 'https://get-post.co/scan';
                 SharePlus.instance.share(
                   ShareParams(
                     text:
-                        '📍 Found on Post Spatial at $place: "${post.messageContent}"\n\n$mapsUrl\n\nSee it in AR: https://get-post.co/scan',
+                        '📍 Found on Post Spatial at $place: "${post.messageContent}"\n\nSee it in AR: $scanUrl',
                   ),
                 );
               },
@@ -1786,6 +1495,48 @@ class _ArViewState extends State<ArView>
                                   tooltip: 'Back to Map',
                                 ),
                               ),
+                              const SizedBox(width: 8),
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.black54,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: (AuthService().currentUser != null &&
+                                          !AuthService().currentUser!.isAnonymous)
+                                      ? Border.all(
+                                          color: AppColors.ownPost.withValues(alpha: 0.8),
+                                          width: 1.4,
+                                        )
+                                      : null,
+                                ),
+                                child: IconButton(
+                                  icon: const Icon(Icons.person_rounded, color: Colors.white, size: 24),
+                                  tooltip: 'Profile & Creator Tools',
+                                  onPressed: () async {
+                                    final u = AuthService().currentUser;
+                                    setState(() => _isDropSheetOpen = true);
+                                    if (u == null || u.isAnonymous) {
+                                      await showPostLoginBottomSheet(context).whenComplete(() {
+                                        if (mounted) setState(() => _isDropSheetOpen = false);
+                                      });
+                                    } else {
+                                      await showCreatorProfileSheet(
+                                        context,
+                                        onRevealInAr: (targetPost) {
+                                          setState(() {
+                                            _targetLat = targetPost.latitude;
+                                            _targetLng = targetPost.longitude;
+                                            _targetName = targetPost.messageContent;
+                                            _isNavigating = true;
+                                          });
+                                        },
+                                        onPostsChanged: () => _loadPostsInBackground(),
+                                      ).whenComplete(() {
+                                        if (mounted) setState(() => _isDropSheetOpen = false);
+                                      });
+                                    }
+                                  },
+                                ),
+                              ),
                               const Spacer(),
                               Container(
                                 decoration: BoxDecoration(
@@ -1909,18 +1660,52 @@ class _ArViewState extends State<ArView>
                           ),
                         ),
 
-                      // ── Thumb-Height Spatial Shutter Button ──
+                      if (_arRecoverableWarning != null && !_isDemoMode)
+                        Positioned(
+                          top: MediaQuery.of(context).padding.top + 68,
+                          left: 20,
+                          right: 20,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D1220).withValues(alpha: 0.94),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: AppColors.liveAmber.withValues(alpha: 0.7)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.camera_alt_outlined, color: AppColors.liveAmber, size: 20),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    _arRecoverableWarning!,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    setState(() => _arRecoverableWarning = null);
+                                    if (_arCoreInitialized) arCoreController.resume();
+                                  },
+                                  child: const Text('Retry', style: TextStyle(color: AppColors.accent, fontWeight: FontWeight.w800)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                      // ── Thumb-Height Spatial Shutter + Hands-Free Voice Mic Shutter ──
                       Positioned(
                         bottom: 32,
-                        left: 28,
-                        right: 28,
+                        left: 20,
+                        right: 20,
                         child: Center(
                           child: _isHolding
                               ? Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                                   decoration: BoxDecoration(
                                     color: const Color(0xFF0D1220).withValues(alpha: 0.92),
-                                  borderRadius: BorderRadius.circular(28),
+                                    borderRadius: BorderRadius.circular(28),
                                     border: Border.all(color: AppColors.accent, width: 1.5),
                                   ),
                                   child: Text(
@@ -1933,41 +1718,81 @@ class _ArViewState extends State<ArView>
                                   ),
                                 )
                               : canDrop
-                                  ? ElevatedButton.icon(
-                                      onPressed: _isDropSheetOpen ? null : _dropGhostPin,
-                                      icon: Icon(
-                                        isOpenSky
-                                            ? Icons.flight_takeoff_rounded
-                                            : (_isAuraTargetingBuilding
-                                                ? Icons.apartment_rounded
-                                                : Icons.add_location_alt_rounded),
-                                        size: 20,
-                                      ),
-                                      label: Text(
-                                        _buildShutterButtonLabel(),
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.2,
-                                        ),
-                                      ),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppColors.ownPost,
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 24,
-                                          vertical: 14,
-                                        ),
-                                        elevation: 8,
-                                        shadowColor: AppColors.ownPost.withValues(alpha: 0.55),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(28),
-                                          side: BorderSide(
-                                            color: Colors.white.withValues(alpha: 0.85),
-                                            width: 1.6,
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: ElevatedButton.icon(
+                                            onPressed: _isDropSheetOpen ? null : () => _dropGhostPin(),
+                                            icon: Icon(
+                                              isOpenSky
+                                                  ? Icons.flight_takeoff_rounded
+                                                  : (_isAuraTargetingBuilding
+                                                      ? Icons.apartment_rounded
+                                                      : Icons.add_location_alt_rounded),
+                                              size: 20,
+                                            ),
+                                            label: Text(
+                                              _buildShutterButtonLabel(),
+                                              style: const TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 0.2,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppColors.ownPost,
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 22,
+                                                vertical: 14,
+                                              ),
+                                              elevation: 8,
+                                              shadowColor: AppColors.ownPost.withValues(alpha: 0.55),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(28),
+                                                side: BorderSide(
+                                                  color: Colors.white.withValues(alpha: 0.85),
+                                                  width: 1.6,
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                        const SizedBox(width: 10),
+                                        // Dedicated Hands-Free / Wearable Voice Mic Shutter
+                                        Tooltip(
+                                          message: 'Voice Dictate Hands-Free',
+                                          child: SizedBox(
+                                            width: 52,
+                                            height: 52,
+                                            child: ElevatedButton(
+                                              onPressed: _isDropSheetOpen
+                                                  ? null
+                                                  : () => _dropGhostPin(startWithVoice: true),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: const Color(0xFF0E162B),
+                                                foregroundColor: Colors.white,
+                                                padding: EdgeInsets.zero,
+                                                elevation: 8,
+                                                shadowColor: AppColors.ownPost.withValues(alpha: 0.5),
+                                                shape: CircleBorder(
+                                                  side: BorderSide(
+                                                    color: AppColors.accent.withValues(alpha: 0.9),
+                                                    width: 1.8,
+                                                  ),
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.mic_rounded,
+                                                color: Colors.white,
+                                                size: 24,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     )
                                   : Container(
                                       padding: const EdgeInsets.symmetric(

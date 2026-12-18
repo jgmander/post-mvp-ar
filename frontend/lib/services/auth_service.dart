@@ -13,33 +13,183 @@ class AuthService {
   factory AuthService() => _instance;
   AuthService._internal();
 
+  static const int maxGuestFreePosts = 3;
+  static const String _recentGuestPostsKey = 'recent_anon_post_ids';
+  static const String _guestCountKey = 'guest_posts_dropped_count';
+
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
   User? get currentUser => _auth.currentUser;
 
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
-  // Value-Gated Progressive Profiling: Local Session State
-  bool hasDroppedFreePost = false;
+  int _guestPostsDropped = 0;
+  int get guestPostsDropped => _guestPostsDropped;
+  int get remainingGuestPosts => max(0, maxGuestFreePosts - _guestPostsDropped);
+  bool get hasReachedGuestLimit => _guestPostsDropped >= maxGuestFreePosts;
+
+  // Backwards-compatible accessor: only true once the 3-post guest trial is reached.
+  bool get hasDroppedFreePost => hasReachedGuestLimit;
+  set hasDroppedFreePost(bool value) {
+    if (value) {
+      _guestPostsDropped += 1;
+    } else {
+      _guestPostsDropped = 0;
+    }
+  }
 
   // Collision Resolution Cache
   OAuthCredential? _pendingGoogleCredential;
   String? lastCollisionEmail;
   String? lastCollidedProvider;
+  bool _isGoogleSignInInitialized = false;
+
+  static String resolveFriendlyDisplayName({
+    User? user,
+    Map<String, dynamic>? userDoc,
+  }) {
+    final docName = (userDoc?['displayName'] as String?)?.trim() ?? '';
+    if (docName.isNotEmpty && !docName.contains('privaterelay.appleid.com')) {
+      return docName;
+    }
+    final authName = user?.displayName?.trim() ?? '';
+    if (authName.isNotEmpty && !authName.contains('privaterelay.appleid.com')) {
+      return authName;
+    }
+    final email = (userDoc?['email'] as String?)?.trim() ?? user?.email?.trim() ?? '';
+    if (email.isNotEmpty && !email.endsWith('privaterelay.appleid.com')) {
+      final localPart = email.split('@').first.replaceAll(RegExp(r'[._-]+'), ' ').trim();
+      if (localPart.isNotEmpty) {
+        return localPart
+            .split(' ')
+            .where((w) => w.isNotEmpty)
+            .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+            .join(' ');
+      }
+    }
+    return 'Post Creator';
+  }
 
   Future<void> signInAnonymously() async {
+    await _hydrateGuestSessionState();
     if (_auth.currentUser == null) {
       try {
         await _auth.signInAnonymously();
-        print("Signed in anonymously: ${_auth.currentUser?.uid}");
       } catch (e) {
-        print("Failed to sign in anonymously: $e");
+        print('Failed to sign in anonymously: $e');
       }
     }
   }
 
-  // Placeholder for future email/oauth integration
-  bool _isGoogleSignInInitialized = false;
+  Future<void> _hydrateGuestSessionState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _guestPostsDropped = prefs.getInt(_guestCountKey) ?? 0;
+    } catch (_) {}
+  }
+
+  Future<void> recordGuestPostCreated(String postId) async {
+    _guestPostsDropped += 1;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_guestCountKey, _guestPostsDropped);
+      if (postId.isNotEmpty) {
+        final existing = prefs.getStringList(_recentGuestPostsKey) ?? <String>[];
+        if (!existing.contains(postId)) {
+          existing.add(postId);
+          await prefs.setStringList(_recentGuestPostsKey, existing);
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Claims any posts dropped during the guest session into the newly signed-in account.
+  Future<int> claimRecentGuestPosts({
+    String? priorAnonUid,
+    String? explicitPostId,
+  }) async {
+    int claimed = 0;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ids = <String>{
+        ...(prefs.getStringList(_recentGuestPostsKey) ?? const <String>[]),
+        if (explicitPostId != null && explicitPostId.isNotEmpty) explicitPostId,
+      };
+      for (final postId in ids) {
+        final res = await ApiService().updatePost(
+          postId,
+          isPermanent: true,
+          claimFromUid: priorAnonUid,
+        );
+        if (res != null) {
+          claimed += 1;
+        }
+      }
+      await prefs.remove(_recentGuestPostsKey);
+      await prefs.setInt(_guestCountKey, 0);
+      _guestPostsDropped = 0;
+    } catch (_) {}
+    return claimed;
+  }
+
+  Future<bool> updateCreatorDisplayName(String newName) async {
+    final trimmed = newName.trim();
+    final user = _auth.currentUser;
+    if (trimmed.isEmpty || user == null || user.isAnonymous) return false;
+    try {
+      await user.updateDisplayName(trimmed);
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set(
+        {'uid': user.uid, 'displayName': trimmed},
+        SetOptions(merge: true),
+      );
+      return true;
+    } catch (e) {
+      print('Failed to update display name: $e');
+      return false;
+    }
+  }
+
+  /// Upserts `users/{uid}` without ever overwriting an existing `role` (e.g. `admin`)
+  /// or a custom user-edited `displayName`.
+  Future<void> _syncUserDocPreservingRole({
+    required User user,
+    String? email,
+    String? fullName,
+  }) async {
+    final docRef = FirebaseFirestore.instance.collection('users').doc(user.uid);
+    Map<String, dynamic>? existing;
+    try {
+      final snap = await docRef.get();
+      if (snap.exists) {
+        existing = snap.data();
+      }
+    } catch (_) {}
+
+    final payload = <String, dynamic>{
+      'uid': user.uid,
+      if (existing == null || existing['role'] == null) 'role': 'user',
+      if (existing == null || existing['tier'] == null) 'tier': 'free',
+      if (existing == null || existing['createdAt'] == null)
+        'createdAt': FieldValue.serverTimestamp(),
+    };
+
+    final resolvedEmail = (email != null && email.isNotEmpty) ? email : user.email;
+    if (resolvedEmail != null && resolvedEmail.isNotEmpty) {
+      payload['email'] = resolvedEmail;
+    }
+
+    final existingName = (existing?['displayName'] as String?)?.trim() ?? '';
+    final candidateName = (fullName != null && fullName.trim().isNotEmpty)
+        ? fullName.trim()
+        : (user.displayName?.trim() ?? '');
+    if (existingName.isEmpty &&
+        candidateName.isNotEmpty &&
+        !candidateName.contains('privaterelay.appleid.com')) {
+      payload['displayName'] = candidateName;
+    }
+
+    await docRef.set(payload, SetOptions(merge: true));
+  }
 
   Future<void> linkWithGoogle() async {
     final GoogleSignIn googleSignIn = GoogleSignIn.instance;
@@ -48,49 +198,47 @@ class AuthService {
       _isGoogleSignInInitialized = true;
     }
 
-    try {
-      final GoogleSignInAccount googleUser = await googleSignIn.authenticate(); // User canceled
-      
-      final GoogleSignInAuthentication googleAuth = googleUser.authentication;
-      final OAuthCredential credential = GoogleAuthProvider.credential(
-        accessToken: null, // Removed in google_sign_in 7.x
-        idToken: googleAuth.idToken,
-      );
+    final GoogleSignInAccount googleUser = await googleSignIn.authenticate();
+    final GoogleSignInAuthentication googleAuth = googleUser.authentication;
+    final OAuthCredential credential = GoogleAuthProvider.credential(
+      accessToken: null,
+      idToken: googleAuth.idToken,
+    );
+
+    if (_auth.currentUser != null) {
+      try {
+        await _auth.currentUser!.linkWithCredential(credential);
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'credential-already-in-use') {
+          await _auth.signInWithCredential(credential);
+        } else if (e.code == 'provider-already-linked') {
+          // Already linked
+        } else if (e.code == 'account-exists-with-different-credential' ||
+            e.code == 'email-already-in-use') {
+          _pendingGoogleCredential = credential;
+          lastCollisionEmail = googleUser.email;
+          lastCollidedProvider = 'google.com';
+          rethrow;
+        } else {
+          rethrow;
+        }
+      }
 
       if (_auth.currentUser != null) {
-        try {
-          await _auth.currentUser!.linkWithCredential(credential);
-          print("Successfully linked anonymous account with Google");
-        } on FirebaseAuthException catch (e) {
-          if (e.code == 'credential-already-in-use') {
-            print("Credential already in use, pivoting to standard sign-in");
-            await _auth.signInWithCredential(credential);
-            return;
-          } else if (e.code == 'provider-already-linked') {
-            print("Google provider already linked to this session. Proceeding.");
-            // Treat as success — user is already authenticated with this provider.
-          } else if (e.code == 'account-exists-with-different-credential' || e.code == 'email-already-in-use') {
-            print("Email collision detected. Caching Google credential and rethrowing for UI interception.");
-            _pendingGoogleCredential = credential;
-            lastCollisionEmail = googleUser.email;
-            lastCollidedProvider = 'google.com';
-            rethrow;
-          } else {
-            rethrow;
-          }
+        final gName = googleUser.displayName?.trim();
+        if (gName != null &&
+            gName.isNotEmpty &&
+            (_auth.currentUser!.displayName ?? '').trim().isEmpty) {
+          try {
+            await _auth.currentUser!.updateDisplayName(gName);
+          } catch (_) {}
         }
-        
-        await FirebaseFirestore.instance.collection('users').doc(_auth.currentUser!.uid).set({
-          'uid': _auth.currentUser!.uid,
-          'email': googleUser.email,
-          'role': 'user',
-          'tier': 'free',
-          'createdAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await _syncUserDocPreservingRole(
+          user: _auth.currentUser!,
+          email: googleUser.email,
+          fullName: gName,
+        );
       }
-    } catch (e) {
-      print("Error linking with Google: $e");
-      rethrow;
     }
   }
 
@@ -110,8 +258,7 @@ class AuthService {
     try {
       final parts = jwt.split('.');
       if (parts.length != 3) return '';
-      final payload = parts[1];
-      var normalized = base64Url.normalize(payload);
+      final normalized = base64Url.normalize(parts[1]);
       final decoded = utf8.decode(base64Url.decode(normalized));
       final data = json.decode(decoded);
       return data['email'] ?? '';
@@ -121,137 +268,119 @@ class AuthService {
   }
 
   Future<void> signInWithApple() async {
-    try {
-      final rawNonce = _generateNonce();
-      final hashedNonce = _sha256ofString(rawNonce);
+    final rawNonce = _generateNonce();
+    final hashedNonce = _sha256ofString(rawNonce);
 
-      final appleIdCredential = await SignInWithApple.getAppleIDCredential(
-        scopes: [
-          AppleIDAuthorizationScopes.email,
-          AppleIDAuthorizationScopes.fullName,
-        ],
-        nonce: hashedNonce,
-      );
+    final appleIdCredential = await SignInWithApple.getAppleIDCredential(
+      scopes: [
+        AppleIDAuthorizationScopes.email,
+        AppleIDAuthorizationScopes.fullName,
+      ],
+      nonce: hashedNonce,
+    );
 
-      final OAuthCredential credential = OAuthProvider('apple.com').credential(
-        idToken: appleIdCredential.identityToken,
-        rawNonce: rawNonce,
-        accessToken: appleIdCredential.authorizationCode,
-      );
+    final appleFullName = [
+      appleIdCredential.givenName,
+      appleIdCredential.familyName,
+    ].whereType<String>().map((s) => s.trim()).where((s) => s.isNotEmpty).join(' ');
 
-      if (_auth.currentUser != null) {
-        try {
-          await _auth.currentUser!.linkWithCredential(credential);
-          print("Successfully linked anonymous account with Apple");
-          
+    final OAuthCredential credential = OAuthProvider('apple.com').credential(
+      idToken: appleIdCredential.identityToken,
+      rawNonce: rawNonce,
+      accessToken: appleIdCredential.authorizationCode,
+    );
+
+    if (_auth.currentUser != null) {
+      try {
+        await _auth.currentUser!.linkWithCredential(credential);
+        if (_pendingGoogleCredential != null) {
+          try {
+            await _auth.currentUser!.linkWithCredential(_pendingGoogleCredential!);
+          } catch (_) {
+          } finally {
+            _pendingGoogleCredential = null;
+          }
+        }
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'credential-already-in-use') {
+          await _auth.signInWithCredential(credential);
           if (_pendingGoogleCredential != null) {
             try {
               await _auth.currentUser!.linkWithCredential(_pendingGoogleCredential!);
-              print("Successfully fused pending Google credential to Apple session");
-            } catch (e) {
-              print("Failed to fuse pending Google credential: $e");
+            } catch (_) {
             } finally {
               _pendingGoogleCredential = null;
             }
           }
-        } on FirebaseAuthException catch (e) {
-          if (e.code == 'credential-already-in-use') {
-            print("Credential already in use, pivoting to standard sign-in");
-            await _auth.signInWithCredential(credential);
-            
-            if (_pendingGoogleCredential != null) {
-              try {
-                await _auth.currentUser!.linkWithCredential(_pendingGoogleCredential!);
-                print("Successfully fused pending Google credential to Apple session");
-              } catch (e) {
-                print("Failed to fuse pending Google credential: $e");
-              } finally {
-                _pendingGoogleCredential = null;
-              }
-            }
-            return;
-          } else if (e.code == 'provider-already-linked') {
-            print("Apple provider already linked to this session. Proceeding.");
-            // Treat as success — user is already authenticated with this provider.
-          } else if (e.code == 'account-exists-with-different-credential' || e.code == 'email-already-in-use') {
-            print("Email collision detected. Extracting JWT and rethrowing for UI interception.");
-            
-            String collisionEmail = appleIdCredential.email ?? '';
-            if (collisionEmail.isEmpty && appleIdCredential.identityToken != null) {
-              collisionEmail = _decodeEmailFromJwt(appleIdCredential.identityToken!);
-            }
-            lastCollisionEmail = collisionEmail;
-            lastCollidedProvider = 'apple.com';
-            
-            rethrow;
-          } else {
-            rethrow;
+        } else if (e.code == 'provider-already-linked') {
+          // Already linked
+        } else if (e.code == 'account-exists-with-different-credential' ||
+            e.code == 'email-already-in-use') {
+          String collisionEmail = appleIdCredential.email ?? '';
+          if (collisionEmail.isEmpty && appleIdCredential.identityToken != null) {
+            collisionEmail = _decodeEmailFromJwt(appleIdCredential.identityToken!);
           }
+          lastCollisionEmail = collisionEmail;
+          lastCollidedProvider = 'apple.com';
+          rethrow;
+        } else {
+          rethrow;
         }
-        
-        final Map<String, dynamic> userData = {
-          'uid': _auth.currentUser!.uid,
-          'role': 'user',
-          'tier': 'free',
-          'createdAt': FieldValue.serverTimestamp(),
-        };
-        if (appleIdCredential.email != null) {
-          userData['email'] = appleIdCredential.email;
+      }
+
+      if (_auth.currentUser != null) {
+        if (appleFullName.isNotEmpty) {
+          try {
+            await _auth.currentUser!.updateDisplayName(appleFullName);
+          } catch (_) {}
         }
-        
-        await FirebaseFirestore.instance.collection('users').doc(_auth.currentUser!.uid).set(
-          userData, 
-          SetOptions(merge: true)
+        await _syncUserDocPreservingRole(
+          user: _auth.currentUser!,
+          email: appleIdCredential.email,
+          fullName: appleFullName,
         );
       }
-    } catch (e) {
-      print("Error signing in with Apple: $e");
-      rethrow;
     }
   }
 
-  /// Sign in (or link) with email + password.
-  /// Used by the Play Store reviewer account and future email-auth users.
   Future<void> signInWithEmailPassword(String email, String password) async {
     final credential = EmailAuthProvider.credential(email: email, password: password);
     try {
       if (_auth.currentUser != null && _auth.currentUser!.isAnonymous) {
-        // Promote anonymous session → named account
         await _auth.currentUser!.linkWithCredential(credential);
-        print('Linked anonymous session to email account: $email');
       } else {
         await _auth.signInWithEmailAndPassword(email: email, password: password);
-        print('Signed in with email: $email');
       }
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(_auth.currentUser!.uid)
-          .set({
-        'uid': _auth.currentUser!.uid,
-        'email': email,
-        'role': 'user',
-        'tier': 'free',
-        'createdAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
     } on FirebaseAuthException catch (e) {
       if (e.code == 'credential-already-in-use' || e.code == 'email-already-in-use') {
-        // Email already has an account — just sign in directly
         await _auth.signInWithEmailAndPassword(email: email, password: password);
       } else {
         rethrow;
       }
     }
+    if (_auth.currentUser != null) {
+      await _syncUserDocPreservingRole(user: _auth.currentUser!, email: email);
+    }
   }
 
-  /// Permanently deletes the current user's account and all associated data.
-  /// Order: posts → user doc → SharedPreferences → Firebase Auth account.
+  /// Safely verifies fresh sign-in recency BEFORE deleting posts so a stale
+  /// Firebase Auth session (`requires-recent-login`) never wipes user posts prematurely.
   Future<void> deleteAccount() async {
     final user = _auth.currentUser;
     if (user == null) return;
     final uid = user.uid;
 
-    // 1. Delete all posts owned by this user via the authenticated backend
-    // (Direct client deletes on /posts are blocked by firestore.rules).
+    final lastSignIn = user.metadata.lastSignInTime;
+    if (!user.isAnonymous &&
+        lastSignIn != null &&
+        DateTime.now().difference(lastSignIn) > const Duration(minutes: 5)) {
+      throw FirebaseAuthException(
+        code: 'requires-recent-login',
+        message: 'For security, please sign out and sign back in right before deleting your account.',
+      );
+    }
+
+    // 1. Delete posts owned by caller via Admin SDK backend
     final bulkDeleted = await ApiService().deleteMyPosts();
     if (!bulkDeleted) {
       final posts = await FirebaseFirestore.instance
@@ -263,22 +392,20 @@ class AuthService {
       }
     }
 
-    // 2. Delete user document (best-effort so Auth deletion is never blocked)
+    // 2. Delete user profile document
     try {
       await FirebaseFirestore.instance.collection('users').doc(uid).delete();
-    } catch (e) {
-      print('Warning deleting user profile doc: $e');
-    }
+    } catch (_) {}
 
-    // 3. Clear local SharedPreferences (hidden posts etc.)
+    // 3. Clear local session preferences
     final prefs = await SharedPreferences.getInstance();
     await prefs.clear();
+    _guestPostsDropped = 0;
 
-    // 4. Delete Firebase Auth account (requires recent sign-in — catches need-reauthentication)
+    // 4. Delete Firebase Auth account
     await user.delete();
 
     _pendingGoogleCredential = null;
-    // Sign back in anonymously so the app remains functional
     await signInAnonymously();
   }
 
@@ -289,8 +416,6 @@ class AuthService {
   }
 
   Future<List<String>> getProvidersForEmail(String email) async {
-    // fetchSignInMethodsForEmail was removed in firebase_auth 5.0 for security.
-    // Since we only support Google and Apple, we use deductive routing.
     if (lastCollidedProvider == 'apple.com') return ['google.com'];
     if (lastCollidedProvider == 'google.com') return ['apple.com'];
     return ['google.com', 'apple.com'];

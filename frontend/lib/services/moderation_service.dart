@@ -48,4 +48,9 @@ class ModerationService {
     final prefs = await SharedPreferences.getInstance();
     return (prefs.getStringList(_hiddenKey) ?? []).toSet();
   }
+
+  Future<void> unhideAllPosts() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_hiddenKey);
+  }
 }

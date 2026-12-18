@@ -1,11 +1,12 @@
-Post Spatial v1.1.1 - What's New & What to Test
+Post Spatial v1.1.2 - What's New & What to Test
 
 What's New:
-1. Smooth AR Post Composer & Keyboard Input Lock: Locked AR and 3D Map scaffolds against keyboard-inset resizing, paused background AR raycast UI rebuilds while typing a caption, and switched AR transitions to opaque routes so typing a post stays smooth and responsive.
-2. Fringe Wi-Fi & 5G Post Reliability: Native iOS URLSession Wi-Fi Assist failover across UIScene and 5-second bounded auth token refreshes prevent post submission spinner hangs near weak plaza Wi-Fi.
-3. Open-Sky Tailgate Mode, Compact Map Sheet & Full-Text Stickers: Includes Open-Sky GPS mode for fairways and parking lots, AR return-to-spot compass, streamlined 2D Map Drop a Post sheet, and unclipped 2-line Building Stickers.
+1. Hands-Free Voice Dictation & Wearable Audio Support: Tap the new AR Mic Shutter (or speak through AirPods, Apple Watch, or Bluetooth smart glasses) to dictate spatial notes hands-free with natural-language intent parsing and a 3-second cancellable auto-post countdown ring.
+2. Zero-Decision Magical Post Composer: Replaced upfront format and lifespan toggles with one smart-default summary pill (changeable in 1 tap) above a live Folded-Note P vinyl sticker card.
+3. Brand Splash & AR Aiming Coach: Upgraded app launch to a dark 3D Facade + Sticker-Snap brand reveal and added an intuitive Phone-to-Facade aiming coach during AR lock.
+4. Creator Command Center Profile & Spot QR Cards: Signed-in creators get clean display names, automatic claiming of recent guest notes into Forever stickers, real-world view counts, 1-tap note editing/re-activation, and shareable Spot QR cards backed by the redesigned get-post.co/scan web companion.
 
 What to Test:
-- Open the AR camera, tap to drop a Building Sticker or Sky Balloon, and verify smooth, responsive keyboard typing and dismissal while composing multi-word captions.
-- Tap the 2D Map to open "Drop a Post" and confirm instant post saving and clean transitions into "Reveal in AR".
-- Verify Building Stickers and Sky Balloons anchor and display full multi-word captions outdoors.
+- Open the AR camera and tap the Mic Shutter button to dictate a note hands-free (for example, "Stick a note here saying best cortado on the block") and test the 3-second cancellable auto-post countdown.
+- Tap the smart-default pill at the top of the composer to switch between Building Sticker / Sky Balloon and Forever / Today (24h).
+- Open Profile while signed in to test display name editing, note management, Spot QR generation, and the new https://get-post.co/scan web preview.

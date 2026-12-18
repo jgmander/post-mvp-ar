@@ -92,10 +92,12 @@ Whenever Flutter dependencies (especially Firebase SDK, Google Maps, or native p
 
 ## RULE 9: Keep Marketing Version (`1.1.1`) Fixed Until Public App Store Release
 
-Do **NOT** bump the semantic/marketing version (`1.1.1` in `frontend/pubspec.yaml` and `MARKETING_VERSION` in `frontend/ios/Runner.xcodeproj/project.pbxproj`) on iterative TestFlight or internal builds.
+## RULE 9: Keep Marketing Version (`1.1.2`) Fixed Until Public App Store Release
 
-- **Why:** Apple TestFlight gates External Testing (`FV` Founding Visionaries, `MF`, `XO`) with a full human Beta App Review (`Waiting for Review`, ~6-24 hours) on the **first build of every new marketing version** (`CFBundleShortVersionString`). Once `1.1.1` (Build 72) clears Beta App Review, all subsequent builds under `1.1.1` (`Build 73`, `Build 74`, `Build 75`, ... on iOS and `1.1.1+49`, `1.1.1+50`, ... on Android) bypass human Beta App Review and go straight to `Testing` for all 6 testers automatically.
-- **When to bump:** Only bump `1.1.1` -> `1.1.2` / `1.2.0` **after** `1.1.1` has been approved and released on the public Apple App Store (which closes the `1.1.1` train via `ITMS-90186`).
-- **Next iOS touch:** Add `<key>ITSAppUsesNonExemptEncryption</key><false/>` to `frontend/ios/Runner/Info.plist` on the next planned code push (do not push an isolated `Info.plist` commit while Build 72 is waiting for review).
+Do **NOT** bump the semantic/marketing version (`1.1.2` in `frontend/pubspec.yaml` and `MARKETING_VERSION` in `frontend/ios/Runner.xcodeproj/project.pbxproj`) on iterative TestFlight or internal builds.
+
+- **Why:** Apple TestFlight gates External Testing (`FV` Founding Visionaries, `MF`, `XO`) with a full human Beta App Review (`Waiting for Review`, ~6-24 hours) on the **first build of every new marketing version** (`CFBundleShortVersionString`). `1.1.1` was approved and released on the public Apple App Store on Dec 15, 2026 (`READY_FOR_SALE`, closing `1.1.1` via `ITMS-90186`). Once `1.1.2` clears its initial Beta App Review, all subsequent builds under `1.1.2` bypass human Beta App Review and go straight to `Testing` for all 6 testers automatically.
+- **When to bump:** Only bump `1.1.2` -> `1.1.3` / `1.2.0` **after** `1.1.2` has been approved and released on the public Apple App Store.
+- **Encryption declaration:** `<key>ITSAppUsesNonExemptEncryption</key><false/>` is set in `frontend/ios/Runner/Info.plist`.
 
 

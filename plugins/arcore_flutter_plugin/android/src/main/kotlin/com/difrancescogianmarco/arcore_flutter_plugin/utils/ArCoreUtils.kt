@@ -175,7 +175,6 @@ class ArCoreUtils {
             if (Build.VERSION.SDK_INT < VERSION_CODES.N) {
                 Log.e(TAG, "Sceneform requires Android N or later")
                 Toast.makeText(activity, "Sceneform requires Android N or later", Toast.LENGTH_LONG).show()
-                activity.finish()
                 return false
             }
             val openGlVersionString = (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
@@ -185,7 +184,6 @@ class ArCoreUtils {
                 Log.e(TAG, "Sceneform requires OpenGL ES 3.0 later")
                 Toast.makeText(activity, "Sceneform requires OpenGL ES 3.0 or later", Toast.LENGTH_LONG)
                         .show()
-                activity.finish()
                 return false
             }
             return true

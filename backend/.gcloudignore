@@ -1,0 +1,11 @@
+.gcloudignore
+__pycache__/
+*.pyc
+tests/
+diagnose_recent.py
+dump_recent.py
+get_tests*.py
+list_collections.py
+purge_all_posts.py
+query_*.py
+scan_dustin.py

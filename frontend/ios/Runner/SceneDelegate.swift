@@ -11,7 +11,8 @@ class SceneDelegate: FlutterSceneDelegate {
            let appDelegate = UIApplication.shared.delegate as? AppDelegate {
             appDelegate.setupARKitChannel(controller: controller)
             appDelegate.setupNativeHttpChannel(controller: controller)
-            print("DEBUG: [Post] SceneDelegate bound ARKit + Native URLSession HTTP channels to FlutterViewController")
+            appDelegate.setupNativeVoiceChannel(controller: controller)
+            print("DEBUG: [Post] SceneDelegate bound ARKit + Native HTTP + Voice channels to FlutterViewController")
         }
     }
 }

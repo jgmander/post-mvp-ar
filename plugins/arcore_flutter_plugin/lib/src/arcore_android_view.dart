@@ -1,8 +1,5 @@
 import 'package:arcore_flutter_plugin/src/arcore_view.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 typedef PlatformViewCreatedCallback = void Function(int id);
@@ -21,47 +18,28 @@ class ArCoreAndroidView extends StatelessWidget {
     this.debug = false,
   }) : super(key: key);
 
-  Map<String, dynamic> get _creationParams => <String, dynamic>{
-        'type': arCoreViewType == ArCoreViewType.AUGMENTEDFACE
-            ? 'faces'
-            : arCoreViewType == ArCoreViewType.AUGMENTEDIMAGES
-                ? 'augmented'
-                : 'standard',
-        'debug': debug,
-      };
-
   @override
   Widget build(BuildContext context) {
-    // Use true Hybrid Composition (initExpensiveAndroidView) for ArSceneView
-    // (a SurfaceView) so Flutter never wraps ARCore in a legacy VirtualDisplay
-    // SingleViewPresentation Dialog window, and exclude keyboard/IME focus so
-    // Gboard's top row and InputConnection stay owned by Flutter TextFields.
+    // Use texture-backed AndroidView (SingleViewPresentation / VirtualDisplay)
+    // so Sceneform 1.13's ArSceneView (a SurfaceView whose ViewAttachmentManager
+    // attaches a TYPE_APPLICATION_PANEL sub-window) always gets a valid window
+    // token and never collides with Skia's FlutterSurfaceView under
+    // EnableImpeller=false, while ExcludeFocus + Scaffold(resizeToAvoidBottomInset: false)
+    // prevent VirtualDisplay resizes or Gboard top-row focus theft.
     return ExcludeFocus(
       excluding: true,
-      child: PlatformViewLink(
+      child: AndroidView(
         viewType: viewType,
-        surfaceFactory: (BuildContext context, PlatformViewController controller) {
-          return AndroidViewSurface(
-            controller: controller as AndroidViewController,
-            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
-            hitTestBehavior: PlatformViewHitTestBehavior.opaque,
-          );
+        onPlatformViewCreated: onPlatformViewCreated,
+        creationParams: <String, dynamic>{
+          'type': arCoreViewType == ArCoreViewType.AUGMENTEDFACE
+              ? 'faces'
+              : arCoreViewType == ArCoreViewType.AUGMENTEDIMAGES
+                  ? 'augmented'
+                  : 'standard',
+          'debug': debug,
         },
-        onCreatePlatformView: (PlatformViewCreationParams params) {
-          return PlatformViewsService.initExpensiveAndroidView(
-            id: params.id,
-            viewType: viewType,
-            layoutDirection: TextDirection.ltr,
-            creationParams: _creationParams,
-            creationParamsCodec: const StandardMessageCodec(),
-            onFocus: () {},
-          )
-            ..addOnPlatformViewCreatedListener((int id) {
-              params.onPlatformViewCreated(id);
-              onPlatformViewCreated?.call(id);
-            })
-            ..create();
-        },
+        creationParamsCodec: const StandardMessageCodec(),
       ),
     );
   }

@@ -257,6 +257,8 @@ class ApiService {
     bool? isPermanent,
     DateTime? expiresAt,
     String? actionUrl,
+    String? postType,
+    double? altitude,
     String? claimFromUid,
   }) async {
     try {
@@ -269,6 +271,8 @@ class ApiService {
         if (isPermanent != null) 'is_permanent': isPermanent,
         if (expiresAt != null) 'expires_at': expiresAt.toUtc().toIso8601String(),
         if (actionUrl != null) 'action_url': actionUrl,
+        if (postType != null) 'post_type': postType,
+        if (altitude != null) 'altitude': altitude,
         if (claimFromUid != null) 'claim_from_uid': claimFromUid,
       };
 
@@ -290,6 +294,145 @@ class ApiService {
     } catch (e) {
       print('Error updating post $postId: $e');
       return null;
+    }
+  }
+
+  /// Distills spoken natural-language transcripts into crisp 2-line sticker copy
+  /// plus inferred post_type and lifespan via Gemini 4 Hydrogen (bounded 2.3s ceiling).
+  Future<Map<String, dynamic>?> parseVoicePostIntent({
+    required String transcript,
+    String? placeName,
+    String? placeCategory,
+    String? defaultSurface,
+    bool isSignedIn = false,
+  }) async {
+    final trimmed = transcript.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return null;
+      final idToken = await _getBoundedIdToken(user);
+      final response = await _sendRequest(
+        'POST',
+        Uri.parse('$baseUrl/posts/parse-voice'),
+        headers: {
+          'Authorization': 'Bearer $idToken',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'transcript': trimmed,
+          if (placeName != null) 'place_name': placeName,
+          if (placeCategory != null) 'place_category': placeCategory,
+          if (defaultSurface != null) 'default_surface': defaultSurface,
+          'is_signed_in': isSignedIn,
+        }),
+        timeout: const Duration(milliseconds: 2300),
+      );
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Sends client ARCore/ARKit/voice diagnostics to Firestore `ar_logs` via Cloud Run.
+  Future<void> logArTelemetry({
+    required String stage,
+    required String code,
+    required String message,
+    bool recoverable = true,
+    double? lat,
+    double? lng,
+    String appBuild = '1.1.2+52',
+  }) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      String? token;
+      if (user != null) {
+        try {
+          token = await user.getIdToken(false).timeout(const Duration(seconds: 2));
+        } catch (_) {}
+      }
+      final platformName = kIsWeb
+          ? 'web'
+          : Platform.isAndroid
+              ? 'android'
+              : Platform.isIOS
+                  ? 'ios'
+                  : 'other';
+      await _sendRequest(
+        'POST',
+        Uri.parse('$baseUrl/telemetry/ar-log'),
+        headers: {
+          'Content-Type': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'platform': platformName,
+          'os_version': kIsWeb ? 'web' : Platform.operatingSystemVersion,
+          'app_build': appBuild,
+          'stage': stage,
+          'code': code,
+          'message': message,
+          'recoverable': recoverable,
+          if (lat != null) 'lat_bucket': lat,
+          if (lng != null) 'lng_bucket': lng,
+        }),
+        timeout: const Duration(seconds: 4),
+      );
+    } catch (_) {}
+  }
+
+  /// Fetches RBAC admin overview (users, flagged posts, and recent AR telemetry logs).
+  Future<Map<String, dynamic>?> getAdminOverview() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return null;
+      final idToken = await _getBoundedIdToken(user);
+      final response = await _sendRequest(
+        'GET',
+        Uri.parse('$baseUrl/admin/overview'),
+        headers: {'Authorization': 'Bearer $idToken'},
+        timeout: const Duration(seconds: 7),
+      );
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> adminUnflagPost(String postId) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return false;
+      final idToken = await _getBoundedIdToken(user);
+      final response = await _sendRequest(
+        'POST',
+        Uri.parse('$baseUrl/admin/posts/$postId/unflag'),
+        headers: {'Authorization': 'Bearer $idToken'},
+        timeout: const Duration(seconds: 6),
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> adminDeletePost(String postId) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return false;
+      final idToken = await _getBoundedIdToken(user);
+      final response = await _sendRequest(
+        'DELETE',
+        Uri.parse('$baseUrl/admin/posts/$postId'),
+        headers: {'Authorization': 'Bearer $idToken'},
+        timeout: const Duration(seconds: 6),
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
     }
   }
 

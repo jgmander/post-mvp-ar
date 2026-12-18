@@ -41,6 +41,10 @@
 	<!-- flutter_compass: required to read the magnetic field sensor for device heading -->
 	<key>NSMotionUsageDescription</key>
 	<string>Post uses your device's compass to point you toward nearby properties before the AR session locks on.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Post uses your microphone and connected Bluetooth wearables so you can dictate hands-free spatial notes onto nearby buildings.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Post transcribes your spoken notes on-device so you can drop Building Stickers and Sky Balloons hands-free.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -84,6 +88,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>com.googleusercontent.apps.364975840465-refrthvrpr2vvfo8pbt06cvfvpm4s2jn</string>
+				<string>postspatial</string>
 			</array>
 		</dict>
 	</array>

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geolocator/geolocator.dart';
+import '../theme/app_theme.dart';
+import '../widgets/post_brand_mark.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ArOnboardingOverlay
@@ -338,91 +340,88 @@ class _ArOnboardingOverlayState extends State<ArOnboardingOverlay>
             ignoring: widget.isTracking,
             child: Stack(
               children: [
-                // ── Phase 1: Compass Indicator ────────────────────────────────
+                // ── Phase 1: Intuitive Facade Aiming Coach (or Target Compass) ──
                 Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Pulsing glow ring
-                      AnimatedBuilder(
-                        animation: _pulseAnimation,
-                        builder: (context, child) {
-                          return Container(
-                            width: 160,
-                            height: 160,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.cyanAccent
-                                      .withValues(alpha: 0.15 * _pulseAnimation.value),
-                                  blurRadius: 60 * _pulseAnimation.value,
-                                  spreadRadius: 20 * _pulseAnimation.value,
-                                ),
-                              ],
+                  child: widget.targetLat == null
+                      ? _buildFacadeAimingCoach()
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedBuilder(
+                              animation: _pulseAnimation,
+                              builder: (context, child) {
+                                return Container(
+                                  width: 160,
+                                  height: 160,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppColors.ownPost.withValues(
+                                          alpha: 0.22 * _pulseAnimation.value,
+                                        ),
+                                        blurRadius: 60 * _pulseAnimation.value,
+                                        spreadRadius: 18 * _pulseAnimation.value,
+                                      ),
+                                    ],
+                                  ),
+                                  child: child,
+                                );
+                              },
+                              child: _buildCompassDial(arrowRadians, noSensor),
                             ),
-                            child: child,
-                          );
-                        },
-                        child: _buildCompassDial(arrowRadians, noSensor),
-                      ),
-
-                      const SizedBox(height: 20),
-
-                      // Property name label
-                      if (widget.propertyName.isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.7),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: Colors.cyanAccent.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                widget.propertyName,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.3,
-                                ),
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (_userPosition != null) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  _distanceLabel(),
-                                  style: TextStyle(
-                                    color: Colors.cyanAccent.withValues(alpha: 0.8),
-                                    fontSize: 12,
+                            const SizedBox(height: 20),
+                            if (widget.propertyName.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0B1222).withValues(alpha: 0.85),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: AppColors.accent.withValues(alpha: 0.55),
                                   ),
                                 ),
-                              ],
-                            ],
-                          ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      widget.propertyName,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.3,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (_userPosition != null) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        _distanceLabel(),
+                                        style: const TextStyle(
+                                          color: AppColors.accent,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Point camera toward building fronts...',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
-
-                      const SizedBox(height: 12),
-
-                      // Scanning status
-                      Text(
-                        'Scanning environment…',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.5),
-                          fontSize: 12,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
 
                 // ── Phase 2: VIO Coaching Toast ───────────────────────────────
@@ -516,6 +515,95 @@ class _ArOnboardingOverlayState extends State<ArOnboardingOverlay>
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildFacadeAimingCoach() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 34),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0B1222).withValues(alpha: 0.82),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: AppColors.ownPost.withValues(alpha: 0.55),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 24,
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedBuilder(
+            animation: _pulseAnimation,
+            builder: (context, _) {
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    width: 88,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: AppColors.ownPost.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.accent.withValues(
+                          alpha: 0.35 + 0.35 * _pulseAnimation.value,
+                        ),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: const Align(
+                      alignment: Alignment.topRight,
+                      child: Padding(
+                        padding: EdgeInsets.all(6),
+                        child: Icon(
+                          Icons.apartment_rounded,
+                          color: Colors.white38,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Transform.scale(
+                    scale: 0.92 + 0.12 * _pulseAnimation.value,
+                    child: PostBrandMark(
+                      size: 38,
+                      glowColor: AppColors.ownPost.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Point across at a building wall',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 5),
+          const Text(
+            'Reveals nearby 3D stickers and locks your spot in seconds',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 12.5,
+              height: 1.35,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

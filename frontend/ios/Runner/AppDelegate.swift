@@ -3,11 +3,17 @@ import UIKit
 import GoogleMaps
 import ARKit
 import CoreLocation
+import Speech
+import AVFoundation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, CLLocationManagerDelegate {
   private var methodChannel: FlutterMethodChannel?
   private var httpChannel: FlutterMethodChannel?
+  private var voiceChannel: FlutterMethodChannel?
+  private let audioEngine = AVAudioEngine()
+  private var speechRequest: SFSpeechAudioBufferRecognitionRequest?
+  private var speechTask: SFSpeechRecognitionTask?
   // Strong instance property — prevents deallocation before user responds to permission prompt.
   private let locationManager = CLLocationManager()
   // Native URLSession with iOS Wi-Fi Assist / cellular failover (avoids dart:io dead-Wi-Fi socket drops)
@@ -47,6 +53,7 @@ import CoreLocation
     if let controller = window?.rootViewController as? FlutterViewController {
         setupARKitChannel(controller: controller)
         setupNativeHttpChannel(controller: controller)
+        setupNativeVoiceChannel(controller: controller)
     }
     
     return result
@@ -142,6 +149,130 @@ import CoreLocation
       }
       task.resume()
     })
+  }
+
+  // MARK: - Wearable & Hands-Free Voice Dictation Bridge
+  func setupNativeVoiceChannel(controller: FlutterViewController) {
+    self.voiceChannel = FlutterMethodChannel(
+      name: "com.postspatial.voice/dictation",
+      binaryMessenger: controller.binaryMessenger
+    )
+    self.voiceChannel?.setMethodCallHandler({ [weak self] call, result in
+      guard let self = self else { return }
+      if call.method == "start" {
+        self.beginVoiceCapture(result: result)
+      } else if call.method == "stop" {
+        self.haltVoiceCapture()
+        result(true)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    })
+  }
+
+  private func beginVoiceCapture(result: @escaping FlutterResult) {
+    SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
+      guard authStatus == .authorized else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "SPEECH_DENIED", message: "Enable Speech Recognition in Settings to dictate notes.", details: nil))
+        }
+        return
+      }
+      AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        DispatchQueue.main.async {
+          guard let self = self, granted else {
+            result(FlutterError(code: "MIC_DENIED", message: "Enable Microphone access in Settings to dictate notes.", details: nil))
+            return
+          }
+          self.launchAudioTap(result: result)
+        }
+      }
+    }
+  }
+
+  private func launchAudioTap(result: @escaping FlutterResult) {
+    haltVoiceCapture()
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(
+        .playAndRecord,
+        mode: .measurement,
+        options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP]
+      )
+      try session.setActive(true, options: .notifyOthersOnDeactivation)
+    } catch {
+      result(FlutterError(code: "AUDIO_SESSION", message: error.localizedDescription, details: nil))
+      return
+    }
+
+    let wearableConnected = session.currentRoute.inputs.contains { port in
+      port.portType == .bluetoothHFP || port.portType == .bluetoothLE || port.portType == .headsetMic
+    }
+
+    guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else {
+      result(FlutterError(code: "UNAVAILABLE", message: "Speech recognition is temporarily unavailable.", details: nil))
+      return
+    }
+
+    let req = SFSpeechAudioBufferRecognitionRequest()
+    req.shouldReportPartialResults = true
+    self.speechRequest = req
+
+    let inputNode = audioEngine.inputNode
+    inputNode.removeTap(onBus: 0)
+    let format = inputNode.outputFormat(forBus: 0)
+    inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+      self?.speechRequest?.append(buffer)
+      if let ch = buffer.floatChannelData?[0] {
+        let count = Int(buffer.frameLength)
+        if count > 0 {
+          var sum: Float = 0
+          for i in stride(from: 0, to: count, by: 16) { sum += abs(ch[i]) }
+          let norm = min(1.0, Double(sum / Float(max(1, count / 16))) * 8.0)
+          DispatchQueue.main.async {
+            self?.voiceChannel?.invokeMethod("onLevel", arguments: norm)
+          }
+        }
+      }
+    }
+
+    audioEngine.prepare()
+    do {
+      try audioEngine.start()
+    } catch {
+      haltVoiceCapture()
+      result(FlutterError(code: "ENGINE_FAIL", message: error.localizedDescription, details: nil))
+      return
+    }
+
+    self.speechTask = recognizer.recognitionTask(with: req) { [weak self] res, err in
+      DispatchQueue.main.async {
+        if let res = res {
+          self?.voiceChannel?.invokeMethod("onTranscript", arguments: [
+            "text": res.bestTranscription.formattedString,
+            "isFinal": res.isFinal,
+            "wearable": wearableConnected
+          ])
+        }
+        if let err = err, res == nil {
+          self?.voiceChannel?.invokeMethod("onError", arguments: err.localizedDescription)
+          self?.haltVoiceCapture()
+        }
+      }
+    }
+
+    result(["started": true, "wearable": wearableConnected])
+  }
+
+  private func haltVoiceCapture() {
+    if audioEngine.isRunning {
+      audioEngine.stop()
+      audioEngine.inputNode.removeTap(onBus: 0)
+    }
+    speechRequest?.endAudio()
+    speechRequest = nil
+    speechTask?.cancel()
+    speechTask = nil
   }
 
   // MARK: - CLLocationManagerDelegate

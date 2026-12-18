@@ -1,11 +1,12 @@
-Post Spatial v1.1.1 - What's New & What to Test
+Post Spatial v1.1.2 - What's New & What to Test
 
 What's New:
-- Pixel & Gboard AR Keyboard Top-Row Fix: Upgraded the Android ARCore camera surface to non-focusable Hybrid Composition and locked the AR and Map scaffolds against keyboard resizing so opening Gboard in the post composer never blocks top-row keys or causes background camera resize jitter.
-- Smoother Post Composer Input: Paused background AR surface raycast rebuilds while the post sheet is open and isolated 3D Map / AR route layers for responsive typing on Pixel and iPhone.
-- Fringe Wi-Fi Reliability, Compact Map Sheet & Open-Sky Mode: Includes bounded 5s auth token refreshes, native cellular failover, streamlined 2D Map Drop a Post sheet, and Open-Sky Tailgate & Parking Sky Balloons.
+1. Pixel AR Camera Stability Fix & Telemetry: Resolved the Pixel AR black-screen camera conflict on entry by restoring texture-backed VirtualDisplay composition with keyboard-focus isolation, adding camera retry handling, and logging AR diagnostics to Firestore.
+2. Hands-Free Voice Dictation & Zero-Decision Post Composer: Streamlined posting into a single smart-default pill (changeable in 1 tap) above a live Folded-Note P vinyl sticker card, with first-party voice dictation, Bluetooth wearable mic support (AirPods, watch, smart glasses), natural-language voice parsing, and a 3-second cancellable hands-free auto-post ring.
+3. Brand Splash & AR Aiming Coach: Upgraded cold launch and map entry to a fast 3D Facade + Sticker-Snap brand splash and added an intuitive Phone-to-Facade AR aiming guide.
+4. Creator Command Center Profile & Spot QR Cards: Signed-in creators now get real-world view counts, 1-tap Forever upgrades and re-activation, automatic claiming of recent guest notes, hidden-note recovery, and offline Spot QR cards paired with the new get-post.co/scan web preview.
 
 What to Test:
-1. On Pixel / Android, open the AR camera, tap the center reticle or action button to open the post sheet, and type across Gboard's full top letter and suggestion rows (`q` through `p`) to confirm every key responds cleanly.
-2. Drop a Building Sticker or Sky Balloon from both the AR camera and the 2D Map and verify smooth keyboard dismissal and instant post anchoring.
-3. Switch between the 3D Map and AR camera repeatedly to verify crisp transitions and stable tracking.
+1. On Pixel / Android, tap AR Camera from the Map and confirm smooth AR camera startup without a black screen, plus responsive Gboard top-row typing.
+2. Tap the new AR Mic Shutter (or the mic inside the post sheet) to dictate a note hands-free and test the 3-second cancellable auto-post ring and changeable format/lifespan pill.
+3. Open Profile to test your Creator Command Center stats, generate a Spot QR card, and preview https://get-post.co/scan in your mobile browser.

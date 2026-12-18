@@ -2,16 +2,16 @@
   --bg: #060b18;
   --surface: #0d1526;
   --surface2: #141f35;
-  --border: rgba(0, 229, 255, 0.12);
-  --cyan: #00e5ff;
-  --cyan-dim: rgba(0, 229, 255, 0.15);
-  --cyan-glow: rgba(0, 229, 255, 0.35);
-  --blue: #3b82f6;
+  --border: rgba(26, 140, 255, 0.22);
+  --cyan: #1A8CFF;
+  --cyan-dim: rgba(26, 140, 255, 0.16);
+  --cyan-glow: rgba(26, 140, 255, 0.40);
+  --blue: #00E5FF;
   --text: #f0f6ff;
-  --text-muted: #7a90b0;
+  --text-muted: #8fa3c0;
   --text-dim: #4a607a;
   --radius: 16px;
-  --radius-sm: 8px;
+  --radius-sm: 10px;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -65,8 +65,9 @@ nav {
 .nav-links a { color: var(--text-muted); text-decoration: none; font-size: 0.9rem; transition: color 0.2s; }
 .nav-links a:hover { color: var(--text); }
 .nav-cta {
-  background: var(--cyan); color: #000; padding: 8px 20px;
-  border-radius: 999px; font-weight: 600; font-size: 0.88rem;
+  background: var(--cyan); color: #fff; padding: 8px 20px;
+  border-radius: 999px; font-weight: 700; font-size: 0.88rem;
+  border: 1.5px solid rgba(255,255,255,0.85);
   text-decoration: none; transition: opacity 0.2s;
 }
 .nav-cta:hover { opacity: 0.85; }
@@ -146,14 +147,17 @@ nav {
   gap: 16px;
 }
 .phone-ar-text { font-size: 0.75rem; color: var(--cyan); letter-spacing: 0.1em; text-transform: uppercase; }
-.phone-pin {
-  width: 48px; height: 48px; border-radius: 50% 50% 50% 4px;
-  background: linear-gradient(135deg, var(--cyan), var(--blue));
-  transform: rotate(-45deg);
-  box-shadow: 0 0 30px var(--cyan-glow);
-  animation: float 3s ease-in-out infinite;
+.phone-sticker {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 10px 14px 10px 10px; border-radius: 16px;
+  background: #1A8CFF; color: #FFFFFF;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 12px 28px rgba(0,0,0,0.5), 0 0 28px var(--cyan-glow);
+  font-size: 0.82rem; font-weight: 800;
+  width: 206px;
+  animation: floatSticker 3s ease-in-out infinite;
 }
-@keyframes float { 0%, 100% { transform: rotate(-45deg) translateY(0); } 50% { transform: rotate(-45deg) translateY(-10px); } }
+@keyframes floatSticker { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 .phone-card {
   background: rgba(255,255,255,0.05); backdrop-filter: blur(10px);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
